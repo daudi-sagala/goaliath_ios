@@ -46,6 +46,7 @@ struct CommentPostDetailsView: View {
 }
 
 private struct GoaliathPostConversationView: View {
+    @State private var realtimeRevision = 0
     let post: Post
     let description: String
     let kind: String
@@ -202,7 +203,11 @@ private struct GoaliathPostConversationView: View {
             .padding(.vertical, 12)
             .background(.regularMaterial)
         }
-        .task(id: post.postId) {
+         .onReceive(NotificationCenter.default.publisher(for: .goaliathRealtimeDidChange)) { notice in
+            let domains = notice.userInfo?["domains"] as? Set<String> ?? []
+            if !domains.isDisjoint(with: ["posts", "app", "discovery"]) { realtimeRevision &+= 1 }
+        }
+        .task(id: "\(post.postId):\(realtimeRevision)") {
             if onLoadReplies != nil {
                 await loadReplies()
             } else {

@@ -137,6 +137,7 @@ struct GoaliathBootstrap: Decodable {
     let profile: UserProfile
     let schedule: [LiveScheduleDTO]
     let feed: [CardData]
+    let cardPolicyVersion: String?
     let conversations: [GoaliathChatConversation]
     let contributions: [GoaliathContribution]
 }
@@ -162,7 +163,7 @@ struct LiveScheduleDTO: Decodable, Identifiable {
 
 struct LiveActivitiesEnvelope: Decodable { let activities: [LiveScheduleDTO] }
 struct LiveProfileEnvelope: Decodable { let profile: UserProfile }
-struct LiveFeedEnvelope: Decodable { let cards: [CardData] }
+struct LiveFeedEnvelope: Decodable { let cards: [CardData]; let cardPolicyVersion: String? }
 struct LiveContributionsEnvelope: Decodable { let contributions: [GoaliathContribution] }
 struct LiveConversationsEnvelope: Decodable { let conversations: [GoaliathChatConversation] }
 struct LiveWalletEnvelope: Decodable { let wallet: UserToken }

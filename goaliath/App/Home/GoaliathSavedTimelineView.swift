@@ -52,6 +52,7 @@ struct GoaliathScheduleActivity: Identifiable {
             endsAt: localDraft.expiresAt,
             status: status,
             actualStartedAt: localDraft.actualStartedAt,
+            location: localDraft.location,
             localDraftID: localDraft.id
         )
     }
@@ -98,6 +99,9 @@ struct GoaliathSavedTimelineView: View {
     /// Optional backend status mutation for server-supplied activities.
     /// The parent is responsible for updating `activities` after it succeeds.
     var onSetStatus: ((GoaliathScheduleActivity, TimelineScheduleStatus) -> Void)? = nil
+    var onEditActivity: ((GoaliathScheduleActivity, String, String, Date, Date?, String) -> Void)? = nil
+    @State private var editingActivity: GoaliathScheduleActivity?
+    @State private var spotterActivity: GoaliathScheduleActivity?
 
     @Environment(\.dismiss) private var dismiss
     @State private var localDrafts: [TimelineCreationDraft] = []
@@ -179,6 +183,24 @@ struct GoaliathSavedTimelineView: View {
                 }
             }
             .onAppear(perform: reloadLocalDrafts)
+            .fullScreenCover(item: $spotterActivity) { activity in
+                GoaliathSpotterSessionView(activity: activity)
+            }
+            .sheet(item: $editingActivity) { activity in
+                GoaliathOwnerActivityEditSheet(title: activity.title, details: activity.details,
+                    startsAt: activity.startsAt, endsAt: activity.endsAt, location: activity.location ?? "") {
+                    title, details, starts, ends, location in
+                    if activities != nil {
+                        onEditActivity?(activity, title, details, starts, ends, location)
+                    } else if let localID = activity.localDraftID {
+                        do {
+                            try GoaliathTimelineStore.updateScheduleDetails(id: localID, title: title,
+                                details: details, startsAt: starts, endsAt: ends, location: location)
+                            reloadLocalDrafts()
+                        } catch { loadError = error.localizedDescription }
+                    }
+                }
+            }
         }
         .presentationDragIndicator(.visible)
     }
@@ -378,6 +400,17 @@ struct GoaliathSavedTimelineView: View {
                         .foregroundStyle(muted)
                 }
 
+                if activity.kind == .workout && activities != nil {
+                    Button {
+                        spotterActivity = activity
+                    } label: {
+                        Label("Open Goaliath Spotter", systemImage: "figure.strengthtraining.traditional")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(green)
+                }
+
                 HStack {
                     Label(activity.status.title, systemImage: statusSymbol(activity.status))
                         .font(.system(size: 11, weight: .bold, design: .rounded))
@@ -408,7 +441,9 @@ struct GoaliathSavedTimelineView: View {
 
     private func statusMenu(_ activity: GoaliathScheduleActivity) -> some View {
         Menu {
-            ForEach(allowedTransitions(from: activity.status), id: \.self) { newStatus in
+            ForEach(allowedTransitions(from: activity.status).filter {
+                activity.kind != .workout || ($0 != .inProgress && $0 != .completed)
+            }, id: \.self) { newStatus in
                 Button {
                     setStatus(activity, to: newStatus)
                 } label: {
@@ -419,6 +454,10 @@ struct GoaliathSavedTimelineView: View {
             if let onOpenActivity {
                 Divider()
                 Button("Open details") { onOpenActivity(activity) }
+            }
+            if activity.kind != .workout && [.scheduled, .confirmed, .inProgress].contains(activity.status) && (activity.localDraftID != nil || onEditActivity != nil) {
+                Divider()
+                Button("Edit activity details") { editingActivity = activity }
             }
         } label: {
             Label("Update", systemImage: "chevron.down")

@@ -52,6 +52,7 @@ struct RequestPostReply: Codable, Identifiable, Hashable {
 // MARK: - Post details: original request + every available reply
 
 struct RequestPostDetailsView: View {
+    @State private var realtimeRevision = 0
     let post: Post
     let description: String
     let initialReplies: [RequestPostReply]
@@ -124,7 +125,11 @@ struct RequestPostDetailsView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             replyFooter
         }
-        .task(id: post.postId) {
+         .onReceive(NotificationCenter.default.publisher(for: .goaliathRealtimeDidChange)) { notice in
+            let domains = notice.userInfo?["domains"] as? Set<String> ?? []
+            if !domains.isDisjoint(with: ["posts", "app", "discovery"]) { realtimeRevision &+= 1 }
+        }
+        .task(id: "\(post.postId):\(realtimeRevision)") {
             if onLoadReplies != nil {
                 await refreshReplies()
             } else {

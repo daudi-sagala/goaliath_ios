@@ -174,6 +174,9 @@ struct BottomTileItemView: View {
 
         switch card.cardDataTypeId {
 
+        case "nudge":
+            return .icon("sparkles", .orange)
+
         case "message":
             return .icon(
                 "bubble.left.and.bubble.right.fill",

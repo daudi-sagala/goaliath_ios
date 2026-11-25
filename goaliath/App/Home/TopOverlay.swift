@@ -7,7 +7,6 @@
 
 import SwiftUI
 
-
 struct TopOverlay: View {
     @EnvironmentObject private var live: GoaliathLiveStore
     var geometry: GeometryProxy
@@ -38,9 +37,10 @@ struct TopOverlay: View {
             Spacer()
             
             HStack {
-                Text("Wed, Nov 11")
-                    .font(.custom("Fredoka-SemiBold", size: 20))
+                Text(compactDateString(from: Date()))
+                    .font(.custom("Nunito-ExtraBold", size: 20))
                     .foregroundStyle(primary)
+                   
             }
             .frame(width: geometry.size.width * 0.5, height: 40, alignment: .center)
             .background(RoundedRectangle(cornerRadius: 25).fill(.white))
@@ -52,6 +52,14 @@ struct TopOverlay: View {
             GoaliathTokenHeaderButton(wallet: live.profile?.tokens ?? UserToken(balance: 0, earnedTotal: 0, purchasedTotal: 0, giftsReceivedTotal: 0, giftsSentTotal: 0, spentTotal: 0, recentTransactions: []))
         }
         .padding(.horizontal)
+    }
+    
+    private func compactDateString(from date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = .autoupdatingCurrent
+        formatter.timeZone = TimeZone(identifier: TimeZone.current.identifier) ?? .current
+        formatter.dateFormat = "EEE • MMM d"
+        return formatter.string(from: date).uppercased()
     }
 }
 

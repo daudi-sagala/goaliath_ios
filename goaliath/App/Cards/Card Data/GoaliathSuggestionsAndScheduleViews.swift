@@ -5,6 +5,10 @@ import SwiftUI
 struct GoaliathSuggestedMealCardView: View {
     let meal: SuggestedMeal
     var onAction: ((GoaliathCardUpdateAction) -> Void)? = nil
+    var isOwner: Bool = false
+    var cardDescription: String = ""
+    var contentId: String? = nil
+    var onLoadResponses: ((String) async throws -> [GoaliathSuggestionResponse])? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -14,8 +18,17 @@ struct GoaliathSuggestedMealCardView: View {
                 Text(meal.title)
                     .font(.system(size: 25, weight: .bold, design: .rounded))
                     .foregroundStyle(GoaliathCardLook.ink)
-                if ((meal.imageUrl?.isEmpty) == nil) {
-                    GoaliathCardPhoto(imageURL: meal.imageUrl ?? "", height: 205)
+                if isOwner && !cardDescription.isEmpty {
+                    Text(cardDescription).font(.subheadline)
+                        .foregroundStyle(GoaliathCardLook.ink)
+                }
+                if isOwner {
+                    GoaliathOwnerMediaGallery(media: GoaliathMediaLinks(
+                        image_urls: GoaliathOwnerMediaGallery.urls(meal.image_urls,
+                            fallback: meal.imageUrl.map { [$0] } ?? []),
+                        video_urls: meal.video_urls ?? [], gif_urls: meal.gif_urls ?? []))
+                } else if let image = meal.imageUrl, !image.isEmpty {
+                    GoaliathCardPhoto(imageURL: image, height: 205)
                 }
                 HStack(spacing: 10) {
                     GoaliathCardAvatarView(imageURL: meal.user.avatarURL,
@@ -88,9 +101,17 @@ struct GoaliathSuggestedMealCardView: View {
                     }
                 }
             }
+            if isOwner, let contentId {
+                GoaliathCardSurface {
+                    GoaliathOwnerResponsesView(recordId: contentId,
+                        loadSuggestionResponses: onLoadResponses)
+                }
+            }
             GoaliathCardSurface {
-                GoaliathSuggestionActions(kind: .meal, id: meal.suggestedMealId,
-                                          title: meal.title, onAction: onAction)
+                GoaliathSuggestionActions(kind: .meal, id: contentId ?? meal.suggestedMealId,
+                                          title: meal.title, onAction: onAction,
+                                          isOwner: isOwner, description: cardDescription,
+                                          media: GoaliathMediaLinks(image_urls: meal.image_urls ?? [], video_urls: meal.video_urls ?? [], gif_urls: meal.gif_urls ?? []))
             }
         }
     }
@@ -101,6 +122,10 @@ struct GoaliathSuggestedMealCardView: View {
 struct GoaliathSuggestedWorkoutCardView: View {
     let workout: Workout
     var onAction: ((GoaliathCardUpdateAction) -> Void)? = nil
+    var isOwner: Bool = false
+    var cardDescription: String = ""
+    var contentId: String? = nil
+    var onLoadResponses: ((String) async throws -> [GoaliathSuggestionResponse])? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -110,11 +135,18 @@ struct GoaliathSuggestedWorkoutCardView: View {
                 Text(workout.workoutTitle)
                     .font(.system(size: 25, weight: .bold, design: .rounded))
                     .foregroundStyle(GoaliathCardLook.ink)
-                if !workout.workoutDescription.isEmpty {
-                    Text(workout.workoutDescription).font(.subheadline)
+                let workoutDetails = isOwner && !cardDescription.isEmpty
+                    ? cardDescription : workout.workoutDescription
+                if !workoutDetails.isEmpty {
+                    Text(workoutDetails).font(.subheadline)
                         .foregroundStyle(GoaliathCardLook.ink)
                 }
-                if let image = workout.workoutImageUrls.first, !image.isEmpty {
+                if isOwner {
+                    GoaliathOwnerMediaGallery(media: GoaliathMediaLinks(
+                        image_urls: GoaliathOwnerMediaGallery.urls(workout.image_urls,
+                            fallback: workout.workoutImageUrls),
+                        video_urls: workout.video_urls ?? [], gif_urls: workout.gif_urls ?? []))
+                } else if let image = workout.workoutImageUrls.first, !image.isEmpty {
                     GoaliathCardPhoto(imageURL: image, height: 205)
                 }
                 GoaliathCardFieldRow(label: "Suggested workout time",
@@ -164,9 +196,18 @@ struct GoaliathSuggestedWorkoutCardView: View {
                         .font(.caption).foregroundStyle(GoaliathCardLook.muted)
                 }
             }
+            if isOwner, let contentId {
+                GoaliathCardSurface {
+                    GoaliathOwnerResponsesView(recordId: contentId,
+                        loadSuggestionResponses: onLoadResponses)
+                }
+            }
             GoaliathCardSurface {
-                GoaliathSuggestionActions(kind: .workout, id: workout.workoutId,
-                                          title: workout.workoutTitle, onAction: onAction)
+                GoaliathSuggestionActions(kind: .workout, id: contentId ?? workout.workoutId,
+                                          title: workout.workoutTitle, onAction: onAction,
+                                          isOwner: isOwner, description: workout.workoutDescription,
+                                          media: GoaliathMediaLinks(image_urls: GoaliathOwnerMediaGallery.urls(workout.image_urls,
+                            fallback: workout.workoutImageUrls), video_urls: workout.video_urls ?? [], gif_urls: workout.gif_urls ?? []))
             }
         }
     }
@@ -177,6 +218,10 @@ struct GoaliathSuggestedWorkoutCardView: View {
 struct GoaliathSuggestedTaskCardView: View {
     let task: Task
     var onAction: ((GoaliathCardUpdateAction) -> Void)? = nil
+    var isOwner: Bool = false
+    var cardDescription: String = ""
+    var contentId: String? = nil
+    var onLoadResponses: ((String) async throws -> [GoaliathSuggestionResponse])? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -186,11 +231,20 @@ struct GoaliathSuggestedTaskCardView: View {
                 Text(task.title)
                     .font(.system(size: 25, weight: .bold, design: .rounded))
                     .foregroundStyle(GoaliathCardLook.ink)
-                if !task.description.isEmpty {
-                    Text(task.description)
+                let taskDetails = isOwner && !cardDescription.isEmpty
+                    ? cardDescription : task.description
+                if !taskDetails.isEmpty {
+                    Text(taskDetails)
                         .font(.subheadline).foregroundStyle(GoaliathCardLook.ink)
                 }
-                if let image = task.taskImageUrls.first, !image.isEmpty {
+                if isOwner {
+                    GoaliathOwnerMediaGallery(media: GoaliathMediaLinks(
+                        image_urls: GoaliathOwnerMediaGallery.urls(task.image_urls,
+                            fallback: task.taskImageUrls),
+                        video_urls: GoaliathOwnerMediaGallery.urls(task.video_urls,
+                            fallback: task.taskVideoUrls),
+                        gif_urls: task.gif_urls ?? []))
+                } else if let image = task.taskImageUrls.first, !image.isEmpty {
                     GoaliathCardPhoto(imageURL: image, height: 205)
                 }
                 GoaliathCardFieldRow(label: "Suggested by", value: task.createdBy,
@@ -203,9 +257,19 @@ struct GoaliathSuggestedTaskCardView: View {
                         .font(.caption).foregroundStyle(GoaliathCardLook.muted)
                 }
             }
+            if isOwner, let contentId {
+                GoaliathCardSurface {
+                    GoaliathOwnerResponsesView(recordId: contentId,
+                        loadSuggestionResponses: onLoadResponses)
+                }
+            }
             GoaliathCardSurface {
-                GoaliathSuggestionActions(kind: .task, id: task.taskId,
-                                          title: task.title, onAction: onAction)
+                GoaliathSuggestionActions(kind: .task, id: contentId ?? task.taskId,
+                                          title: task.title, onAction: onAction,
+                                          isOwner: isOwner, description: task.description,
+                                          media: GoaliathMediaLinks(image_urls: GoaliathOwnerMediaGallery.urls(task.image_urls,
+                            fallback: task.taskImageUrls), video_urls: GoaliathOwnerMediaGallery.urls(task.video_urls,
+                            fallback: task.taskVideoUrls), gif_urls: task.gif_urls ?? []))
             }
         }
     }
@@ -216,6 +280,10 @@ struct GoaliathSuggestedTaskCardView: View {
 struct GoaliathScheduledActivityCardView: View {
     let activity: Activity
     var onAction: ((GoaliathCardUpdateAction) -> Void)? = nil
+    var isOwner: Bool = false
+    // Shared cards are backed by app.content; scheduled activities use app.timeline.
+    var contentId: String? = nil
+    @State private var showEdit = false
 
     @State private var showPreview = false
 
@@ -230,6 +298,13 @@ struct GoaliathScheduledActivityCardView: View {
     }
     private var confirmed: Bool {
         state == "confirmed" || state == "accepted" || started || completed
+    }
+
+    private func date(_ time: String) -> Date {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.date(from: "\(activity.date) \(time)") ?? Date()
     }
 
     var body: some View {
@@ -278,6 +353,12 @@ struct GoaliathScheduledActivityCardView: View {
             }
             GoaliathCardSurface {
                 VStack(spacing: 10) {
+                    if isOwner && (contentId != nil || (!completed && !skipped)) {
+                        GoaliathCardPillButton(title: "Edit activity", tint: GoaliathCardLook.blue) {
+                            showEdit = true
+                        }
+                    }
+                    if contentId == nil {
                     HStack(spacing: 10) {
                         GoaliathCardPillButton(
                             title: (started || completed) ? "Open" : "Begin",
@@ -309,9 +390,26 @@ struct GoaliathScheduledActivityCardView: View {
                             action: { fire(.complete) }
                         )
                     }
+                    Text("Schedule status can be updated from your own schedule.")
+                        .font(.caption).foregroundStyle(GoaliathCardLook.muted)
+                    } else {
+                        Text("This shared activity can be edited by its creator. Schedule status controls are available only on activities in your own schedule.")
+                            .font(.caption).foregroundStyle(GoaliathCardLook.muted)
+                    }
                 }
-                Text("Button states follow the saved activity status; changes appear after your app confirms them.")
-                    .font(.caption).foregroundStyle(GoaliathCardLook.muted)
+            }
+        }
+        .sheet(isPresented: $showEdit) {
+            GoaliathOwnerActivityEditSheet(title: activity.title, details: activity.description,
+                startsAt: date(activity.startTime), endsAt: date(activity.endTime), location: activity.location) {
+                title, details, startsAt, endsAt, location in
+                if let contentId {
+                    onAction?(.editSharedActivity(contentId: contentId, title: title,
+                        details: details, startsAt: startsAt, endsAt: endsAt, location: location))
+                } else {
+                    onAction?(.editActivity(activityId: activity.activityId, title: title,
+                        details: details, startsAt: startsAt, endsAt: endsAt, location: location))
+                }
             }
         }
         .alert("Preview only", isPresented: $showPreview) {

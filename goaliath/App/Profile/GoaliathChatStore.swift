@@ -8,6 +8,7 @@ final class GoaliathChatStore: ObservableObject {
     @Published private(set) var errorMessage: String?
     private(set) var currentUserId: String = ""
     private var api: GoaliathAPIClient?
+    private var snapshotGeneration = UUID()
     var isUsingSampleConversations: Bool { api == nil }
 
     init(currentUserId: String = "", conversations: [GoaliathChatConversation] = []) {
@@ -15,10 +16,12 @@ final class GoaliathChatStore: ObservableObject {
         self.conversations = conversations
     }
     func configure(api: GoaliathAPIClient, currentUserId: String) {
+        snapshotGeneration = UUID()
         self.api = api; self.currentUserId = currentUserId
     }
     /// Disable all chat network actions in the explicit sample-data preview.
     func configurePreview() {
+        snapshotGeneration = UUID()
         api = nil
         currentUserId = GoaliathMenuDemoData.profile.userId
         conversations = GoaliathMenuDemoData.conversations()
@@ -26,11 +29,18 @@ final class GoaliathChatStore: ObservableObject {
     }
     func refresh() async {
         guard let api else { return }
+        let epoch = snapshotGeneration
         do {
             let result: LiveConversationsEnvelope = try await api.request("v1/conversations")
+            guard snapshotGeneration == epoch else { return }
             conversations = result.conversations
             errorMessage = nil
-        } catch { errorMessage = error.localizedDescription }
+        } catch { if snapshotGeneration == epoch { errorMessage = error.localizedDescription } }
+    }
+    func applySnapshot(_ items: [GoaliathChatConversation]) {
+        guard api != nil else { return }
+        snapshotGeneration = UUID()
+        conversations = items
     }
     func conversation(_ id: String) -> GoaliathChatConversation? {
         conversations.first(where: { $0.id == id })

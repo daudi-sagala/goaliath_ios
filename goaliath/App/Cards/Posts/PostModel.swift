@@ -8,6 +8,8 @@
 import Foundation
 
 struct Post: Codable {
+    /// Backend-supplied update event. Owned request/tip cards are shown only for these.
+    var ownerUpdate: String? = nil
     // V4 canonical media arrays; optional for backwards-compatible decoding.
     var image_urls: [String]? = nil
     var video_urls: [String]? = nil

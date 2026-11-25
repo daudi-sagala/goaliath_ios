@@ -11,6 +11,7 @@ struct GoaliathCardUpdateRouterView: View {
     var onOpenStatusChat: ((String) -> Void)? = nil
     var onLoadMemberConversation: ((String) async throws -> GoaliathMemberConversationData)? = nil
     var onMessageAction: ((GoaliathConversationAction) -> Void)? = nil
+    var onLoadSuggestionResponses: ((String) async throws -> [GoaliathSuggestionResponse])? = nil
 
     @ViewBuilder
     var body: some View {
@@ -33,19 +34,21 @@ struct GoaliathCardUpdateRouterView: View {
             } else { missing("Member Status") }
         case "suggestedMeal":
             if let meal = card.cardDataType.suggestedMeal {
-                GoaliathSuggestedMealCardView(meal: meal, onAction: onAction)
+                GoaliathSuggestedMealCardView(meal: meal, onAction: onAction, isOwner: GoaliathCardOwnerPolicy.belongsToViewer(card, userId: currentUserId), cardDescription: card.description, contentId: card.cardDataId, onLoadResponses: onLoadSuggestionResponses)
             } else { missing("Meal") }
         case "workout":
             if let workout = card.cardDataType.workout {
-                GoaliathSuggestedWorkoutCardView(workout: workout, onAction: onAction)
+                GoaliathSuggestedWorkoutCardView(workout: workout, onAction: onAction, isOwner: GoaliathCardOwnerPolicy.belongsToViewer(card, userId: currentUserId), cardDescription: card.description, contentId: card.cardDataId, onLoadResponses: onLoadSuggestionResponses)
             } else { missing("Workout") }
         case "task":
             if let task = card.cardDataType.task {
-                GoaliathSuggestedTaskCardView(task: task, onAction: onAction)
+                GoaliathSuggestedTaskCardView(task: task, onAction: onAction, isOwner: GoaliathCardOwnerPolicy.belongsToViewer(card, userId: currentUserId), cardDescription: card.description, contentId: card.cardDataId, onLoadResponses: onLoadSuggestionResponses)
             } else { missing("Task") }
         case "activity":
             if let activity = card.cardDataType.activity {
-                GoaliathScheduledActivityCardView(activity: activity, onAction: onAction)
+                GoaliathScheduledActivityCardView(activity: activity, onAction: onAction,
+                    isOwner: GoaliathCardOwnerPolicy.belongsToViewer(card, userId: currentUserId),
+                    contentId: card.cardDataId)
             } else { missing("Activity") }
         default:
             missing("Card")

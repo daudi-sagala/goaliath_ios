@@ -7,6 +7,8 @@ import Combine
 final class GoaliathLiveStore: ObservableObject {
     @Published private(set) var profile: UserProfile?
     @Published private(set) var cards: [CardData] = []
+    @Published private(set) var nudges: [GoaliathOpportunityNudge] = []
+    @Published private(set) var feedPolicyVersion: String?
     @Published private(set) var schedule: [GoaliathScheduleActivity] = []
     @Published private(set) var contributions: [GoaliathContribution] = []
     @Published private(set) var conversations: [GoaliathChatConversation] = []
@@ -15,12 +17,25 @@ final class GoaliathLiveStore: ObservableObject {
     /// True only after explicit selection of the DEBUG sample-data preview.
     @Published private(set) var isPreviewMode = false
 
+    let realtime = GoaliathSocketManager()
+    @Published private(set) var realtimeState: GoaliathSocketManager.State = .disconnected
+    private var realtimeObservation: AnyCancellable?
+    private var syncTask: _Concurrency.Task<Void, Error>?
+    private var eventTask: _Concurrency.Task<Void, Never>?
+    private var pendingDomains: Set<String> = []
+    private var generation = UUID()
+    private var realtimeGeneration = UUID()
+    private var accountID: String?
+    private var dirty = false
     let api: GoaliathAPIClient
     init(api: GoaliathAPIClient) { self.api = api }
 
     /// Remove prior account content before a new member signs in.
     func clear() {
-        profile=nil; cards=[]; schedule=[]; contributions=[]; conversations=[]
+        stopRealtime()
+        generation = UUID(); syncTask?.cancel(); syncTask = nil; dirty = false; accountID = nil
+        loading = false
+        profile=nil; cards=[]; nudges=[]; feedPolicyVersion=nil; schedule=[]; contributions=[]; conversations=[]
         errorMessage=nil
         isPreviewMode = false
     }
@@ -29,9 +44,13 @@ final class GoaliathLiveStore: ObservableObject {
     /// Signed-in, UI-only escape hatch when /v1/bootstrap is unavailable.
     /// These are conspicuously fake records, never mixed into real accounts.
     func usePreviewData() {
+        stopRealtime()
+        generation = UUID(); syncTask?.cancel(); syncTask = nil
         isPreviewMode = true
         profile = GoaliathMenuDemoData.profile
         cards = CardSampleData.cards
+        nudges = []
+        feedPolicyVersion = nil
         schedule = []
         contributions = GoaliathMenuDemoData.contributions
         conversations = GoaliathMenuDemoData.conversations()
@@ -46,36 +65,107 @@ final class GoaliathLiveStore: ObservableObject {
         }
     }
 
-    func refresh() async {
+    /// Root-session lifecycle; sockets never belong to a screen.
+    func startRealtime(userID: String) async {
+        stopRealtime()
+        accountID = userID
+        let epoch = generation
+        let socketEpoch = realtimeGeneration
         guard !isPreviewMode else { return }
-        loading = true; defer { loading = false }
-        do {
-            let snapshot: GoaliathBootstrap = try await api.request("v1/bootstrap")
-            profile = snapshot.profile
-            cards = snapshot.feed
-            schedule = snapshot.schedule.map(\.activity)
-            contributions = snapshot.contributions
-            conversations = snapshot.conversations
-            errorMessage = nil
-        } catch { errorMessage = error.localizedDescription }
+        guard let token = try? await api.bearerToken(), !token.isEmpty else {
+            if epoch == generation { await refresh() }; return
+        }
+        guard epoch == generation, socketEpoch == realtimeGeneration, accountID == userID else { return }
+        realtimeObservation = realtime.$state.sink { [weak self] state in self?.realtimeState = state }
+        realtime.start(url: api.baseURL, token: token) { [weak self] domains in self?.enqueueRealtime(domains) }
+        await refresh()
     }
 
-    func refreshSchedule() async throws {
-        try requireLiveData()
-        let result: LiveActivitiesEnvelope = try await api.request("v1/timeline")
-        schedule = result.activities.map(\.activity)
+    func stopRealtime() {
+        realtimeGeneration = UUID()
+        eventTask?.cancel(); eventTask = nil; pendingDomains.removeAll()
+        realtimeObservation?.cancel(); realtimeObservation = nil
+        realtime.stop(); realtimeState = .disconnected
     }
+
+    private func enqueueRealtime(_ domains: Set<String>) {
+        guard !isPreviewMode, accountID != nil else { return }
+        pendingDomains.formUnion(domains)
+        guard eventTask == nil else { return }
+        let epoch = realtimeGeneration
+        eventTask = _Concurrency.Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { if self.realtimeGeneration == epoch { self.eventTask = nil } }
+            while !self.pendingDomains.isEmpty && !(_Concurrency.Task.isCancelled) {
+                do { try await _Concurrency.Task.sleep(for: .milliseconds(150)) } catch { return }
+                guard self.realtimeGeneration == epoch else { return }
+                let batch = self.pendingDomains; self.pendingDomains.removeAll()
+                if !batch.isSubset(of: ["spotter", "spotterChat"]) {
+                    // A transient network problem leaves the existing snapshot on screen.
+                    do {
+                        try await self.synchronize()
+                        if self.realtimeGeneration == epoch, self.profile != nil { self.errorMessage = nil }
+                    } catch { /* retain last good data */ }
+                }
+                guard self.realtimeGeneration == epoch, !(_Concurrency.Task.isCancelled) else { return }
+                NotificationCenter.default.post(name: .goaliathRealtimeDidChange, object: nil,
+                    userInfo: ["domains": batch])
+            }
+        }
+    }
+
+    func refresh() async {
+        guard !isPreviewMode else { return }
+        let epoch = generation
+        do { try await synchronize(); if generation == epoch { errorMessage = nil } }
+        catch { if generation == epoch, !(_Concurrency.Task.isCancelled) { errorMessage = error.localizedDescription } }
+    }
+
+    /// Serialize all main-store refreshes. A change arriving during a read causes a second read.
+    private func synchronize() async throws {
+        try requireLiveData()
+        dirty = true
+        if let syncTask { try await syncTask.value; return }
+        let epoch = generation
+        let expected = accountID ?? profile?.userId
+        let task = _Concurrency.Task<Void, Error> { @MainActor [weak self] in
+            guard let self else { return }
+            self.loading = self.profile == nil
+            defer { if self.generation == epoch { self.loading = false; self.syncTask = nil } }
+            while self.dirty {
+                self.dirty = false
+                guard let token = try await self.api.bearerToken(), self.generation == epoch else { throw CancellationError() }
+                let sessionAPI = GoaliathAPIClient(baseURL: self.api.baseURL, bearerToken: { token })
+                let snapshot: GoaliathBootstrap = try await sessionAPI.request("v1/bootstrap")
+                try _Concurrency.Task<Never, Never>.checkCancellation()
+                guard self.generation == epoch, !self.isPreviewMode,
+                      expected == nil || snapshot.profile.userId == expected else { throw CancellationError() }
+                self.profile = snapshot.profile
+                self.cards = GoaliathCardOwnerPolicy.filter(snapshot.feed, userId: snapshot.profile.userId)
+                self.feedPolicyVersion = snapshot.cardPolicyVersion
+                self.schedule = snapshot.schedule.map(\.activity)
+                self.contributions = snapshot.contributions
+                self.conversations = snapshot.conversations
+                if let response: GoaliathOpportunityNudgesResponse = try? await sessionAPI.request("v1/nudges"),
+                   self.generation == epoch, !(_Concurrency.Task.isCancelled) {
+                    self.nudges = response.nudges
+                }
+                guard self.generation == epoch else { throw CancellationError() }
+            }
+        }
+        syncTask = task
+        try await task.value
+    }
+
+    func refreshSchedule() async throws { try await synchronize() }
     func setActivityStatus(_ item: GoaliathScheduleActivity, to status: TimelineScheduleStatus) async throws {
         try requireLiveData()
         let body = ["status": status.rawValue]
         let _: LiveActivityEnvelope = try await api.request("v1/timeline/\(item.id)/status", method: "PATCH", body: body)
         try await refreshSchedule()
     }
-    func refreshFeed() async throws {
-        try requireLiveData()
-        let result: LiveFeedEnvelope = try await api.request("v1/feed")
-        cards = result.cards
-    }
+    func refreshFeed() async throws { try await synchronize() }
+    func refreshNudges() async { try? await synchronize() }
 
     /// Send SwiftUI FormResponse as [itemId: String] to its assigned questionnaire.
     /// The server checks assignment, field validation, and duplicate submissions.
@@ -92,8 +182,52 @@ final class GoaliathLiveStore: ObservableObject {
         try await refreshFeed()
     }
     func refreshProfile() async throws {
+        try await synchronize()
+    }
+
+    /// Persist the onboarding decision on the authenticated application profile.
+    func completeProfilePictureOnboarding(_ selection: ProfilePictureSelection) async throws {
         try requireLiveData()
-        let result: LiveProfileEnvelope = try await api.request("v1/profile")
+        guard let userID = profile?.userId,
+              let token = try await api.bearerToken(), !token.isEmpty else {
+            throw GoaliathAPIError(status: 401, message: "Please sign in again.")
+        }
+        // Use the same session for upload and save, even if the Keychain changes.
+        let sessionAPI = GoaliathAPIClient(baseURL: api.baseURL, bearerToken: { token })
+        var body: [String: String]
+        switch selection {
+        case .photo(let data):
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString).appendingPathExtension("jpg")
+            defer { try? FileManager.default.removeItem(at: file) }
+            try data.write(to: file, options: [.atomic, .completeFileProtection])
+            let uploaded = try await sessionAPI.uploadMedia(fileURL: file)
+            guard uploaded.kind == "image" else {
+                throw GoaliathAPIError(status: 415, message: "Choose an image for your profile.")
+            }
+            body = ["profilePictureKind": "photo", "userImageURL": uploaded.url]
+        case .avatar(let avatar):
+            body = ["profilePictureKind": "avatar", "avatarID": avatar.id]
+        case .initials:
+            body = ["profilePictureKind": "initials"]
+        }
+        try _Concurrency.Task<Never, Never>.checkCancellation()
+        guard profile?.userId == userID,
+              try await api.bearerToken() == token else {
+            throw GoaliathAPIError(status: 401, message: "Your session changed. Please try again.")
+        }
+        let result: LiveProfileEnvelope = try await sessionAPI.request(
+            "v1/profile/picture", method: "PATCH", body: body
+        )
+        try _Concurrency.Task<Never, Never>.checkCancellation()
+        guard result.profile.userId == userID,
+              profile?.userId == userID,
+              try await api.bearerToken() == token else {
+            throw GoaliathAPIError(status: 401, message: "Your session changed. Please try again.")
+        }
+        guard result.profile.profilePictureOnboardingCompleted == true else {
+            throw GoaliathAPIError(status: 0, message: "Profile setup was not confirmed by the server.")
+        }
         profile = result.profile
     }
 
@@ -125,6 +259,19 @@ final class GoaliathLiveStore: ObservableObject {
         }
         let visibility = Self.scope(draft.visibilityScope)
         let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if draft.kind == .workout, let offeringID = draft.spotterOfferingId {
+            guard draft.attachments.isEmpty else {
+                throw GoaliathAPIError(status: 400, message: "Spotter sessions use the trainer's own media.")
+            }
+            let result: SpotterBookResponse = try await api.request(
+                "v1/spotter/book", method: "POST",
+                body: SpotterBookRequest(offeringId: offeringID, startsAt: draft.startsAt, endsAt: draft.expiresAt),
+                idempotencyKey: draft.id.uuidString
+            )
+            _ = result.booking
+            try await refreshSchedule()
+            return
+        }
         switch draft.kind {
         case .activity, .meal, .workout, .task:
             var body = CreateLiveSchedule(kind: draft.kind.rawValue, title: title,
@@ -163,6 +310,77 @@ final class GoaliathLiveStore: ObservableObject {
             throw GoaliathAPIError(status: 0, message: "Choose a recipient and a token amount in the Send Gift flow before transferring tokens.")
         }
     }
+    func conversationEntries(_ id: String) async throws -> [GoaliathConversationEntry] {
+        try requireLiveData()
+        let result: LiveMessagesEnvelope = try await api.request("v1/conversations/\(id)/messages")
+        let member = conversations.first(where: {$0.id == id})
+        let mine = profile?.userId ?? ""
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return result.messages.map { m in
+            GoaliathConversationEntry(messageId: m.id, conversationId: id, senderId: m.senderId,
+                senderName: m.senderId == mine ? (profile?.firstName ?? "You") : (member?.participantName ?? "Member"),
+                text: m.body, createdAt: iso.string(from: m.sentAt), imageURLs: m.image_urls ?? [])
+        }
+    }
+    func handleConversationAction(_ action: GoaliathConversationAction) async throws {
+        try requireLiveData()
+        switch action {
+        case .markRead(_, let conversationId):
+            let _: LiveReadResult = try await api.request("v1/conversations/\(conversationId)/read", method:"POST")
+        case .reply(let conversationId, let text):
+            let _: LiveCreatedMessage = try await api.request("v1/conversations/\(conversationId)/messages",
+                method: "POST", body: ChatReplyBody(body: text))
+        }
+        let result: LiveConversationsEnvelope = try await api.request("v1/conversations")
+        conversations = result.conversations
+        try await refreshFeed()
+    }
+    func editActivity(id: String, title: String, details: String, startsAt: Date, endsAt: Date?, location: String) async throws {
+        try requireLiveData()
+        let _: LiveActivityEnvelope = try await api.request("v1/timeline/\(id)", method: "PATCH",
+            body: EditLiveActivity(title: title, details: details, startsAt: startsAt, endsAt: endsAt, location: location))
+        try await refreshSchedule()
+        try await refreshFeed()
+    }
+    func editSharedActivity(id: String, title: String, details: String, startsAt: Date,
+                            endsAt: Date?, location: String) async throws {
+        try requireLiveData()
+        let day = DateFormatter()
+        day.locale = Locale(identifier: "en_US_POSIX")
+        day.dateFormat = "yyyy-MM-dd"
+        let time = DateFormatter()
+        time.locale = Locale(identifier: "en_US_POSIX")
+        time.dateFormat = "HH:mm"
+        let _: UpdateLiveSharedActivityResponse = try await api.request("v1/content/\(id)/activity", method: "PATCH",
+            body: EditLiveSharedActivity(title: title, description: details,
+                 date: day.string(from: startsAt), startTime: time.string(from: startsAt),
+                 endTime: endsAt.map { time.string(from: $0) } ?? "", location: location))
+        try await refreshFeed()
+    }
+    func editPost(id: String, subject: String, body: String, expiresAt: Date?) async throws {
+        try requireLiveData()
+        let _: LivePostResult = try await api.request("v1/posts/\(id)", method: "PATCH",
+            body: EditLivePost(subject: subject, body: body, expiresAt: expiresAt))
+        try await refreshFeed()
+    }
+    func endPost(id: String) async throws {
+        try requireLiveData()
+        let _: EndLivePostResponse = try await api.request("v1/posts/\(id)/end", method: "POST")
+        try await refreshFeed()
+    }
+    func markOwnerPostUpdateRead(id: String) async throws {
+        try requireLiveData()
+        let _: ReadLivePostUpdateResponse = try await api.request("v1/posts/\(id)/updates/read", method: "POST")
+        // Intentionally do not refresh immediately: keep the opened card visible.
+    }
+    func updateSuggestion(_ kind: GoaliathSuggestionKind, id: String, title: String,
+                          description: String, media: GoaliathMediaLinks) async throws {
+        try requireLiveData()
+        let _: UpdateLiveSuggestionResponse = try await api.request("v1/suggestions/\(id)", method: "PATCH",
+            body: EditLiveSuggestion(title: title, description: description, media: media))
+        try await refreshFeed()
+    }
     static func scope(_ s: TimelineVisibilityScope) -> String {
         switch s {
         case .privateOnly: return "private"
@@ -179,14 +397,27 @@ final class GoaliathLiveStore: ObservableObject {
                                                   idempotencyKey: UUID().uuidString)
         try await refreshProfile()
     }
-    func postReply(_ body: String, postId: String, media: GoaliathMediaLinks = GoaliathMediaLinks()) async throws {
+    func postReply(_ body: String, postId: String, media: GoaliathMediaLinks = GoaliathMediaLinks(), parentReplyId: String? = nil) async throws {
         try requireLiveData()
-        let _: LiveReplyResult = try await api.request("v1/posts/\(postId)/replies", method: "POST", body: GoaliathMessageWithMedia(body:body,media:media))
+        let _: LiveReplyResult = try await api.request(
+            "v1/posts/\(postId)/replies", method: "POST",
+            body: GoaliathMessageWithMedia(body: body, media: media, parentReplyId: parentReplyId))
     }
     func replies(postId: String) async throws -> [RequestPostReply] {
         if isPreviewMode { return [] }
         let result: LiveRepliesEnvelope = try await api.request("v1/posts/\(postId)/replies")
         return result.replies
+    }
+    func suggestionResponses(contentId: String) async throws -> [GoaliathSuggestionResponse] {
+        if isPreviewMode { return [] }
+        let result: LiveSuggestionResponsesEnvelope = try await api.request("v1/suggestions/\(contentId)/responses")
+        return result.responses
+    }
+    func respondToSuggestion(contentId: String, text: String) async throws {
+        try requireLiveData()
+        let _: LiveSuggestionResponseEnvelope = try await api.request(
+            "v1/suggestions/\(contentId)/responses", method: "POST", body: ["body": text])
+        try await refreshFeed()
     }
     func loadMatches(for intentID: String) async throws -> [LiveMatch] {
         if isPreviewMode { return [] }
@@ -196,6 +427,68 @@ final class GoaliathLiveStore: ObservableObject {
 }
 
 struct LiveReplyResult: Decodable { let reply: RequestPostReply }
+private struct ChatReplyBody: Encodable { let body: String }
+private struct EditLiveActivity: Encodable {
+    let title: String
+    let details: String
+    let startsAt: Date
+    let endsAt: Date?
+    let location: String
+    private enum CodingKeys: String, CodingKey { case title, details, startsAt, endsAt, location }
+    func encode(to encoder: Encoder) throws {
+        var c=encoder.container(keyedBy:CodingKeys.self)
+        try c.encode(title, forKey:.title)
+        try c.encode(details, forKey:.details)
+        try c.encode(startsAt, forKey:.startsAt)
+        if let endsAt { try c.encode(endsAt, forKey:.endsAt) }
+        else { try c.encodeNil(forKey:.endsAt) }
+        try c.encode(location, forKey:.location)
+    }
+}
+private struct EditLiveSharedActivity: Encodable {
+    let title: String
+    let description: String
+    let date: String
+    let startTime: String
+    let endTime: String
+    let location: String
+}
+private struct UpdateLiveSharedActivityResponse: Decodable {
+    let activity: Updated
+    struct Updated: Decodable { let id: String; let title: String }
+}
+private struct EditLivePost: Encodable {
+    let subject: String
+    let body: String
+    let expiresAt: Date?
+    private enum CodingKeys: String, CodingKey { case subject, body, expiresAt }
+    // Clearing expiration must encode an explicit JSON null (the default
+    // synthesized Encodable would omit nil, leaving the old expiration in place).
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(subject, forKey: .subject)
+        try c.encode(body, forKey: .body)
+        if let expiresAt { try c.encode(expiresAt, forKey: .expiresAt) }
+        else { try c.encodeNil(forKey: .expiresAt) }
+    }
+}
+private struct EndLivePostResponse: Decodable { let ended: Bool }
+private struct ReadLivePostUpdateResponse: Decodable { let read: Bool }
+private struct UpdateLiveSuggestionResponse: Decodable {
+    let suggestion: UpdatedSuggestion
+    struct UpdatedSuggestion: Decodable { let id: String; let kind: String; let title: String }
+}
+private struct EditLiveSuggestion: Encodable {
+    let title: String
+    let description: String
+    let image_urls: [String]
+    let video_urls: [String]
+    let gif_urls: [String]
+    init(title: String, description: String, media: GoaliathMediaLinks) {
+        self.title=title;self.description=description
+        image_urls=media.image_urls;video_urls=media.video_urls;gif_urls=media.gif_urls
+    }
+}
 private struct CreateLiveSchedule: Encodable {
     let kind, title, details: String
     let startsAt: Date
@@ -219,7 +512,14 @@ private struct GoaliathMessageWithMedia: Encodable {
     let image_urls: [String]
     let video_urls: [String]
     let gif_urls: [String]
-    init(body: String, media: GoaliathMediaLinks) { self.body=body; image_urls=media.image_urls; video_urls=media.video_urls; gif_urls=media.gif_urls }
+    let parentReplyId: String?
+    init(body: String, media: GoaliathMediaLinks, parentReplyId: String? = nil) {
+        self.body = body
+        self.image_urls = media.image_urls
+        self.video_urls = media.video_urls
+        self.gif_urls = media.gif_urls
+        self.parentReplyId = parentReplyId
+    }
 }
 private struct CreateLiveGoal: Encodable {
     let title, description, category: String
@@ -303,3 +603,10 @@ private struct CreateSuggestionSchedule: Encodable {
 // Dedicated Codable envelopes so no global [String: Any] encoding is required.
 private struct QuestionnaireAnswersEnvelope: Encodable { let answers: [String: String] }
 private struct QuestionnaireSubmitEnvelope: Decodable { let responseId: String }
+
+private struct LiveSuggestionResponsesEnvelope: Decodable {
+    let responses: [GoaliathSuggestionResponse]
+}
+private struct LiveSuggestionResponseEnvelope: Decodable {
+    let response: GoaliathSuggestionResponse
+}

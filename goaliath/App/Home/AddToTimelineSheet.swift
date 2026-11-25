@@ -181,6 +181,7 @@ struct TimelineCreationDraft: Codable, Identifiable, Sendable {
     var image_urls: [String] = []
     var video_urls: [String] = []
     var gif_urls: [String] = []
+    var location: String? = nil
 
     // Defaults preserve existing call sites that construct a draft without a scope.
     var visibilityScope: TimelineVisibilityScope = .privateOnly
@@ -192,6 +193,9 @@ struct TimelineCreationDraft: Codable, Identifiable, Sendable {
 
     /// Recorded when Begin is tapped; needed for activities without a defined end.
     var actualStartedAt: Date? = nil
+
+    /// Published Spotter offering selected for this scheduled workout.
+    var spotterOfferingId: String? = nil
 
     /// Legacy locally saved activity/meal/workout/task entries had no status.
     /// Treat them as planned; other kinds remain off the daily schedule unless
@@ -213,7 +217,7 @@ struct TimelineCreationDraft: Codable, Identifiable, Sendable {
 extension TimelineCreationDraft {
     private enum CodingKeys: String, CodingKey {
         case id, kind, title, description, startsAt, expiresAt, createdAt
-        case attachments, image_urls, video_urls, gif_urls, visibilityScope, visibilityArea, scheduleStatus, actualStartedAt
+        case attachments, image_urls, video_urls, gif_urls, location, visibilityScope, visibilityArea, scheduleStatus, actualStartedAt, spotterOfferingId
     }
 
     init(from decoder: Decoder) throws {
@@ -229,10 +233,12 @@ extension TimelineCreationDraft {
         image_urls = try values.decodeIfPresent([String].self, forKey: .image_urls) ?? []
         video_urls = try values.decodeIfPresent([String].self, forKey: .video_urls) ?? []
         gif_urls = try values.decodeIfPresent([String].self, forKey: .gif_urls) ?? []
+        location = try values.decodeIfPresent(String.self, forKey: .location)
         visibilityScope = try values.decodeIfPresent(TimelineVisibilityScope.self, forKey: .visibilityScope) ?? .privateOnly
         visibilityArea = try values.decodeIfPresent(String.self, forKey: .visibilityArea)
         scheduleStatus = try values.decodeIfPresent(TimelineScheduleStatus.self, forKey: .scheduleStatus)
         actualStartedAt = try values.decodeIfPresent(Date.self, forKey: .actualStartedAt)
+        spotterOfferingId = try values.decodeIfPresent(String.self, forKey: .spotterOfferingId)
     }
 }
 
@@ -347,8 +353,24 @@ enum GoaliathTimelineStore {
         NotificationCenter.default.post(name: .goaliathTimelineDidChange, object: nil)
     }
 
-    static func attachmentURL(_ item: TimelineDraftAttachment, draftID: UUID) throws -> URL {
+    static func updateScheduleDetails(id: UUID, title: String, details: String,
+                                     startsAt: Date, endsAt: Date?, location: String) throws {
+        var drafts = try loadDrafts()
+        guard let index = drafts.firstIndex(where: { $0.id == id }) else { throw CocoaError(.fileNoSuchFile) }
+        guard ![TimelineScheduleStatus.completed, .skipped, .cancelled].contains(drafts[index].effectiveScheduleStatus ?? .scheduled) else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        drafts[index].title=title
+        drafts[index].description=details
+        drafts[index].startsAt=startsAt
+        drafts[index].expiresAt=endsAt
+        drafts[index].location=location.trimmingCharacters(in: .whitespacesAndNewlines)
+        let encoded=try JSONEncoder().encode(drafts)
+        try encoded.write(to: try folder().appendingPathComponent("entries.json"), options:.atomic)
+        NotificationCenter.default.post(name: .goaliathTimelineDidChange, object:nil)
+    }
 
+    static func attachmentURL(_ item: TimelineDraftAttachment, draftID: UUID) throws -> URL {
         try folder().appendingPathComponent("Media", isDirectory: true)
 
             .appendingPathComponent(draftID.uuidString, isDirectory: true)
@@ -672,6 +694,9 @@ struct AddToTimelineSheet: View {
 
     @State private var includeEndTime = false
 
+    @State private var chosenSpotterOffering: SpotterOffering?
+    @State private var showingSpotterCatalog = false
+
     // Privacy first: new additions stay private until the user changes scope.
     @State private var visibilityScope: TimelineVisibilityScope = .privateOnly
     @State private var visibilityArea = ""
@@ -787,6 +812,22 @@ struct AddToTimelineSheet: View {
 
             }
 
+            .sheet(isPresented: $showingSpotterCatalog) {
+                GoaliathSpotterCatalogView { selected in
+                    kind = .workout
+                    chosenSpotterOffering = selected
+                    what = selected.title
+                    notes = selected.description
+                    visibilityScope = .privateOnly
+                    visibilityArea = ""
+                    if let scheduled = selected.startsAt { startsAt = scheduled }
+                    let duration = max(60, selected.exercises.reduce(0) { $0 + $1.durationSeconds })
+                    expiresAt = selected.endsAt ?? startsAt.addingTimeInterval(Double(duration))
+                    includeEndTime = true
+                    attachments = []
+                    imageLinks = ""; videoLinks = ""; gifLinks = ""
+                }
+            }
             .onChange(of: selectedMedia) { newItems in
 
                 guard !newItems.isEmpty else { return }
@@ -949,7 +990,38 @@ struct AddToTimelineSheet: View {
 
             }
 
-            scopeSelection
+            if kind == .workout {
+                sectionCard {
+                    Label("Goaliath Spotter", systemImage: "figure.strengthtraining.traditional")
+                        .font(.headline).foregroundStyle(navy)
+                    if let offering = chosenSpotterOffering {
+                        Text("\(offering.kind.title) · \(offering.title)")
+                            .font(.subheadline.bold())
+                        Text("\(offering.priceLabel) · Your booking is created when the timeline syncs.")
+                            .font(.caption).foregroundStyle(muted)
+                        if offering.kind == .partners {
+                            Text("Studio registration remains pending until confirmed by the venue.")
+                                .font(.caption).foregroundStyle(.orange)
+                        }
+                        Button("Remove Spotter selection") { chosenSpotterOffering = nil }
+                            .font(.caption)
+                    } else {
+                        Text("Select a recorded workout, a trainer-led LiveKit class, or a local gym/studio session.")
+                            .font(.caption).foregroundStyle(muted)
+                    }
+                    Button(chosenSpotterOffering == nil ? "Browse Spotter sessions" : "Change Spotter session") {
+                        showingSpotterCatalog = true
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(green)
+                }
+            }
+            if chosenSpotterOffering == nil || kind != .workout {
+                scopeSelection
+            } else {
+                Text("Spotter bookings are private schedule activities.")
+                    .font(.caption).foregroundStyle(muted)
+            }
 
             sectionCard {
 
@@ -968,6 +1040,7 @@ struct AddToTimelineSheet: View {
                 }
 
                 TextField("Describe what you want", text: $what, axis: .vertical)
+                    .disabled(kind == .workout && chosenSpotterOffering != nil)
 
                     .lineLimit(2...4)
 
@@ -1000,6 +1073,7 @@ struct AddToTimelineSheet: View {
                            in: Date()..., displayedComponents: [.date, .hourAndMinute])
 
                     .tint(green)
+                    .disabled(kind == .workout && chosenSpotterOffering?.isScheduledClass == true)
 
                 if kind.usesExpiration {
 
@@ -1024,6 +1098,7 @@ struct AddToTimelineSheet: View {
                 } else {
 
                     Toggle("Add an end time", isOn: $includeEndTime).tint(green)
+                        .disabled(kind == .workout && chosenSpotterOffering != nil)
 
                     if includeEndTime {
 
@@ -1034,6 +1109,7 @@ struct AddToTimelineSheet: View {
                                    displayedComponents: [.date, .hourAndMinute])
 
                             .tint(green)
+                            .disabled(kind == .workout && chosenSpotterOffering != nil)
 
                     }
 
@@ -1530,7 +1606,8 @@ struct AddToTimelineSheet: View {
             createdAt: Date(), attachments: [], image_urls: images, video_urls: videos, gif_urls: gifs,
             visibilityScope: visibilityScope,
             visibilityArea: visibilityScope.requiresArea ? cleanedVisibilityArea : nil,
-            scheduleStatus: [.activity, .meal, .workout, .task].contains(kind) ? .scheduled : nil
+            scheduleStatus: [.activity, .meal, .workout, .task].contains(kind) ? .scheduled : nil,
+            spotterOfferingId: kind == .workout ? chosenSpotterOffering?.id : nil
 
         )
 

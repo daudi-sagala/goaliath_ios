@@ -9,6 +9,8 @@ import Foundation
 
 
 struct CardData: Codable {
+    /// Authoritative author ID returned by the backend (if supplied).
+    var ownerId: String? = nil
     let cardDataId: String
     let cardDataTypeId: String
     let cardDataTypeTitle: String
@@ -31,6 +33,7 @@ struct CardDataType: Codable {
     let task: Task?
     let userStatus: UserStatus?
     let workout: Workout?
+    var nudge: GoaliathOpportunityNudge? = nil
 
 }
 

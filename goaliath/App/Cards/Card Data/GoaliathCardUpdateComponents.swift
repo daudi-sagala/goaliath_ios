@@ -10,6 +10,10 @@ enum GoaliathCardUpdateAction {
     case addSuggestionToSchedule(kind: GoaliathSuggestionKind, id: String, at: Date)
     case ignoreSuggestion(kind: GoaliathSuggestionKind, id: String)
     case activity(activityId: String, operation: GoaliathScheduleOperation)
+    case editActivity(activityId: String, title: String, details: String, startsAt: Date, endsAt: Date?, location: String)
+    case editSharedActivity(contentId: String, title: String, details: String, startsAt: Date, endsAt: Date?, location: String)
+    case updateSuggestion(kind: GoaliathSuggestionKind, id: String, title: String, description: String, media: GoaliathMediaLinks)
+    case respondToSuggestion(id: String, text: String)
 }
 
 enum GoaliathSuggestionKind: String {
@@ -331,7 +335,12 @@ struct GoaliathSuggestionActions: View {
     let id: String
     let title: String
     var onAction: ((GoaliathCardUpdateAction) -> Void)?
+    var isOwner: Bool = false
+    var description: String = ""
+    var media: GoaliathMediaLinks = GoaliathMediaLinks()
 
+    @State private var showEdit = false
+    @State private var showRespond = false
     @State private var showSchedule = false
     @State private var confirmIgnore = false
     @State private var showPreview = false
@@ -339,12 +348,39 @@ struct GoaliathSuggestionActions: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
+                if isOwner {
+                    GoaliathCardPillButton(title: "Update", tint: GoaliathCardLook.blue) {
+                        showEdit = true
+                    }
+                }
                 GoaliathCardPillButton(title: "Add to Schedule", tint: GoaliathCardLook.green) {
                     showSchedule = true
                 }
-                GoaliathCardPillButton(title: "Ignore \(kind.displayName)", tint: GoaliathCardLook.muted,
-                                       outlined: true) {
-                    confirmIgnore = true
+                if !isOwner {
+                    GoaliathCardPillButton(title: "Respond", tint: GoaliathCardLook.blue) {
+                        showRespond = true
+                    }
+                }
+                if !isOwner {
+                    GoaliathCardPillButton(title: "Ignore \(kind.displayName)", tint: GoaliathCardLook.muted,
+                                           outlined: true) {
+                        confirmIgnore = true
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showEdit) {
+            GoaliathOwnerSuggestionEditSheet(kind: kind, title: title, description: description, media: media) { newTitle, newDetails, updatedMedia in
+                onAction?(.updateSuggestion(kind: kind, id: id, title: newTitle, description: newDetails, media: updatedMedia))
+            }
+        }
+        .sheet(isPresented: $showRespond) {
+            NavigationStack {
+                GoaliathSocialTextComposer(title: "Respond to Suggestion",
+                    prompt: "Share a reply with the creator of this suggestion.",
+                    placeholder: "Your response", submitTitle: "Send Response",
+                    isPreview: onAction == nil) { response in
+                    onAction?(.respondToSuggestion(id: id, text: response))
                 }
             }
         }

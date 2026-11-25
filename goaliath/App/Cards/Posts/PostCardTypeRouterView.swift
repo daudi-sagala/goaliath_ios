@@ -8,9 +8,11 @@ struct PostCardTypeRouterView: View {
     let description: String
     var replies: [RequestPostReply] = []
     var onLoadReplies: ((String) async throws -> [RequestPostReply])? = nil
+    var onReplyToPost: ((String, String, String) async throws -> Void)? = nil
     var onRequestAction: ((RequestPostAction) -> Void)? = nil
     var onTipAction: ((TipPostAction) -> Void)? = nil
     var onCommentAction: ((CommentPostAction) -> Void)? = nil
+    var currentUserId: String = ""
 
     private var kind: String {
         post.postType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -25,7 +27,9 @@ struct PostCardTypeRouterView: View {
                 description: description,
                 replies: replies,
                 onLoadReplies: onLoadReplies,
-                onAction: onRequestAction
+                onReplyToPost: onReplyToPost,
+                onAction: onRequestAction,
+                isOwner: !currentUserId.isEmpty && currentUserId == post.posterId
             )
         case "tip", "tips":
             TipPostCardView(
@@ -33,7 +37,9 @@ struct PostCardTypeRouterView: View {
                 description: description,
                 replies: replies,
                 onLoadReplies: onLoadReplies,
-                onAction: onTipAction
+                onReplyToPost: onReplyToPost,
+                onAction: onTipAction,
+                isOwner: !currentUserId.isEmpty && currentUserId == post.posterId
             )
         case "comment", "comments":
             CommentPostCardView(
@@ -66,6 +72,7 @@ struct GoaliathPostMessageCardRouterView: View {
     var postReplies: [RequestPostReply] = []
     var chatMessages: [GoaliathConversationEntry] = []
     var onLoadReplies: ((String) async throws -> [RequestPostReply])? = nil
+    var onReplyToPost: ((String, String, String) async throws -> Void)? = nil
     var onLoadMessages: ((String) async throws -> [GoaliathConversationEntry])? = nil
     var onRequestAction: ((RequestPostAction) -> Void)? = nil
     var onTipAction: ((TipPostAction) -> Void)? = nil
@@ -82,9 +89,11 @@ struct GoaliathPostMessageCardRouterView: View {
                     description: card.description,
                     replies: postReplies,
                     onLoadReplies: onLoadReplies,
+                    onReplyToPost: onReplyToPost,
                     onRequestAction: onRequestAction,
                     onTipAction: onTipAction,
-                    onCommentAction: onCommentAction
+                    onCommentAction: onCommentAction,
+                    currentUserId: currentUserId
                 )
             } else {
                 missingPayload("Post")

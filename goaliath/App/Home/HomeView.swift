@@ -32,6 +32,9 @@ struct HomeView: View {
     @StateObject private var demoChats = GoaliathChatStore(currentUserId: "", conversations: [])
     @EnvironmentObject private var live: GoaliathLiveStore
     @State private var selectedCard: CardData = GoaliathLiveEmptyCard.placeholder
+    @State private var markedOwnerPostIDs: Set<String> = []
+    @State private var openedOwnerResponseID: String?
+    @State private var hasSelectedCard = false
 
     private let background = Color(red: 0.929, green: 0.965, blue: 0.976)
     private let primary = Color(red: 0.149, green: 0.231, blue: 0.333)
@@ -50,9 +53,13 @@ struct HomeView: View {
         return schedule.first(where: { $0.id == pinnedID })
     }
 
+    private var allowedCards: [CardData] {
+        live.nudges.map(\.card) + GoaliathCardOwnerPolicy.filter(cardData, userId: live.profile?.userId ?? "")
+    }
+
     private var rotatingPool: [CardData] {
-        guard let pinnedActivity else { return cardData }
-        return cardData.filter { card in
+        guard let pinnedActivity else { return allowedCards }
+        return allowedCards.filter { card in
             card.cardDataId != pinnedActivity.id &&
             card.cardDataType.activity?.activityId != pinnedActivity.id
         }
@@ -110,6 +117,7 @@ struct HomeView: View {
         guard !rotatingPool.isEmpty, groupCount > 1 else { return }
         let step = direction == .next ? 1 : -1
         let next = (cardGroupIndex + step + groupCount) % groupCount
+        openedOwnerResponseID = nil
         withAnimation(.easeInOut(duration: 0.4)) {
             slideDirection = direction
             cardGroupIndex = next
@@ -150,6 +158,15 @@ struct HomeView: View {
                 try await live.addSuggestionToSchedule(kind,sourceId:id,at:at)
             case .ignoreSuggestion(let kind,let id):
                 try await live.ignoreSuggestion(kind,sourceId:id)
+            case .updateSuggestion(let kind, let id, let title, let description, let media):
+                try await live.updateSuggestion(kind, id: id, title: title, description: description, media: media)
+            case .respondToSuggestion(let id, let text):
+                try await live.respondToSuggestion(contentId: id, text: text)
+            case .editActivity(let id, let title, let details, let startsAt, let endsAt, let location):
+                try await live.editActivity(id: id, title: title, details: details, startsAt: startsAt, endsAt: endsAt, location: location)
+            case .editSharedActivity(let id, let title, let details, let startsAt, let endsAt, let location):
+                try await live.editSharedActivity(id: id, title: title, details: details,
+                    startsAt: startsAt, endsAt: endsAt, location: location)
             case .activity(let id,let operation):
                 guard let item=live.schedule.first(where:{$0.id==id}) else {
                     throw GoaliathAPIError(status:404,message:"This activity is not on your schedule")
@@ -173,6 +190,8 @@ struct HomeView: View {
             case .askForDetails(let id,let question): try await live.postReply(question, postId: id)
             case .skip(let id): try await live.dismissPost(id)
             case .report(let id,let reason,let notes): try await live.reportPost(id, reason: reason, notes: notes)
+            case .edit(let id,let subject,let body,let expiry): try await live.editPost(id: id, subject: subject, body: body, expiresAt: expiry)
+            case .end(let id): try await live.endPost(id: id)
             }
         } catch { live.errorMessage = error.localizedDescription }
     }
@@ -183,6 +202,8 @@ struct HomeView: View {
             case .ignore(let id): try await live.dismissPost(id)
             case .report(let id,let reason,let notes): try await live.reportPost(id, reason: reason, notes: notes)
             case .addToSchedule(let id,let at,let target): try await live.scheduleTip(id, title: target.title, at: at)
+            case .edit(let id,let subject,let body,let expiry): try await live.editPost(id: id, subject: subject, body: body, expiresAt: expiry)
+            case .end(let id): try await live.endPost(id: id)
             }
         } catch { live.errorMessage = error.localizedDescription }
     }
@@ -197,6 +218,26 @@ struct HomeView: View {
         } catch { live.errorMessage = error.localizedDescription }
     }
 
+    private func markOpenedResponseIfNeeded(_ card: CardData) {
+        // Keep the acknowledged update on-screen until the owner chooses
+        // another card, so its title, media and replies remain readable.
+        if openedOwnerResponseID != card.cardDataId { openedOwnerResponseID = nil }
+        guard !live.isPreviewMode,
+              let post = card.cardDataType.post,
+              post.ownerUpdate == "new_response",
+              post.posterId == live.profile?.userId,
+              !markedOwnerPostIDs.contains(post.postId) else { return }
+        markedOwnerPostIDs.insert(post.postId)
+        openedOwnerResponseID = post.postId
+        _Concurrency.Task { @MainActor in
+            // In-flight deduplication only. Another reply may arrive for the
+            // same post later in this session and must be markable too.
+            defer { markedOwnerPostIDs.remove(post.postId) }
+            do { try await live.markOwnerPostUpdateRead(id: post.postId) }
+            catch { live.errorMessage = error.localizedDescription }
+        }
+    }
+
     var body: some View {
         ZStack(alignment: .leading) {
             ZStack {
@@ -206,7 +247,19 @@ struct HomeView: View {
                     onCardUpdateAction: { action in
                         _Concurrency.Task { await handleCardUpdateAction(action) }
                     },
+                                 onMessageAction: { action in
+                                     _Concurrency.Task { @MainActor in
+                                         do { try await live.handleConversationAction(action) }
+                                         catch { live.errorMessage = error.localizedDescription }
+                                     }
+                                 },
                     onLoadPostReplies: { try await live.replies(postId: $0) },
+                    onReplyToPost: { postId, parentReplyId, text in
+                        try await live.postReply(text, postId: postId, parentReplyId: parentReplyId)
+                    },
+                    onLoadSuggestionResponses: { try await live.suggestionResponses(contentId: $0) },
+                    onLoadMessages: { try await live.conversationEntries($0) },
+                  
                     onRequestPostAction: { action in
                         _Concurrency.Task { await handleRequestAction(action) }
                     },
@@ -230,7 +283,13 @@ struct HomeView: View {
                     onNext: { changeCardGroup(.next) },
                     pinnedActivity: pinnedActivity,
                     now: now,
-                    onPinnedTap: { openedPinnedActivity = $0 }
+                    onPinnedTap: { openedPinnedActivity = $0 },
+                    onDiscoverySelect: { card in
+                        // Only an explicit user tap acknowledges an unread response.
+                        // Automatic initial selection or feed refresh must not consume it.
+                        hasSelectedCard = true
+                        markOpenedResponseIfNeeded(card)
+                    }
                 )
             }
             .disabled(showMenu)
@@ -268,22 +327,52 @@ struct HomeView: View {
                 demoChats.configurePreview()
             } else {
                 demoChats.configure(api: live.api, currentUserId: live.profile?.userId ?? "")
-                _Concurrency.Task { await demoChats.refresh() }
+                demoChats.applySnapshot(live.conversations)
             }
             now = Date()
             reloadLocalSchedule()
             reconcilePin(at: now)
+            if selectedCard.cardDataId.isEmpty, let first = allowedCards.first { selectedCard = first }
+        }
+        .onReceive(live.$conversations) { items in
+            if !live.isPreviewMode { demoChats.applySnapshot(items) }
         }
         .onChange(of: scheduleSignature) { _ in reconcilePin(at: Date()) }
-        .onChange(of: cardData.map(\.cardDataId).joined(separator: ",")) { _ in
-            if selectedCard.cardDataId.isEmpty, let first = cardData.first { selectedCard = first }
-            if !cardData.contains(where: { $0.cardDataId == selectedCard.cardDataId }), let first=cardData.first { selectedCard = first }
+        .onReceive(live.$nudges) { fresh in
+            if !hasSelectedCard, let first = fresh.first {
+                selectedCard = first.card
+                cardGroupIndex = 0
+            } else if let same = fresh.first(where: { "nudge:\($0.id)" == selectedCard.cardDataId }) {
+                selectedCard = same.card
+            } else if selectedCard.cardDataTypeId == "nudge" {
+                selectedCard = fresh.first?.card ?? allowedCards.first ?? GoaliathLiveEmptyCard.placeholder
+                cardGroupIndex = 0
+            }
+        }
+        .onReceive(live.$cards) { refreshed in
+            // A feed refresh can change a card's ownerUpdate, title or actions
+            // WITHOUT changing its ID. Do not retain a stale @State copy.
+            guard let viewer = live.profile?.userId, !viewer.isEmpty else {
+                selectedCard = GoaliathLiveEmptyCard.placeholder
+                cardGroupIndex = 0
+                return
+            }
+            let eligible = live.nudges.map(\.card) + GoaliathCardOwnerPolicy.filter(refreshed, userId: viewer)
+            if let newer = eligible.first(where: { $0.cardDataId == selectedCard.cardDataId }) {
+                selectedCard = newer
+            } else if openedOwnerResponseID == selectedCard.cardDataId,
+                      selectedCard.cardDataType.post?.posterId == viewer,
+                      selectedCard.cardDataType.post?.ownerUpdate == "new_response" {
+                // The backend correctly drops an acknowledged notification from
+                // the feed. Don't make it disappear while the owner is reading it.
+            } else {
+                openedOwnerResponseID = nil
+                selectedCard = eligible.first ?? GoaliathLiveEmptyCard.placeholder
+                cardGroupIndex = 0
+            }
         }
         .onChange(of: scenePhase) { phase in
             if phase == .active {
-                if !live.isPreviewMode {
-                    _Concurrency.Task { await live.refresh(); await demoChats.refresh() }
-                }
                 now = Date()
                 reloadLocalSchedule()
                 reconcilePin(at: now)
@@ -319,7 +408,24 @@ struct HomeView: View {
                 activity: current,
                 onChangeStatus: { changeStatus($0, for: current) },
                 onOpenActivity: onOpenScheduleActivity,
-                canUpdateStatus: current.localDraftID != nil || onSetScheduleStatus != nil
+                canUpdateStatus: current.localDraftID != nil || onSetScheduleStatus != nil,
+                onEditActivity: (current.status == .completed || current.status == .skipped || current.status == .cancelled) ? nil : {
+                    title, details, startsAt, endsAt, location in
+                    if let localID = current.localDraftID {
+                        do {
+                            try GoaliathTimelineStore.updateScheduleDetails(id: localID, title: title,
+                                details: details, startsAt: startsAt, endsAt: endsAt, location: location)
+                            reloadLocalSchedule()
+                        } catch { scheduleError = error.localizedDescription }
+                    } else {
+                        _Concurrency.Task { @MainActor in
+                            do { try await live.editActivity(id: current.id, title: title, details: details,
+                                startsAt: startsAt, endsAt: endsAt, location: location)
+                                openedPinnedActivity = live.schedule.first(where: { $0.id == current.id })
+                            } catch { live.errorMessage = error.localizedDescription }
+                        }
+                    }
+                }
             )
         }
         .alert("Schedule update", isPresented: Binding(

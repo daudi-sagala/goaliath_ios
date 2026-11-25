@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Goaliath uses the microphone when trainers choose to speak in a Spotter live workout.</string>
 	<key>GoaliathAppleSignInEnabled</key>
 	<string>false</string>
 	<key>CFBundleDisplayName</key>
@@ -23,7 +25,7 @@
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Take photos for app</string>
+	<string>Goaliath uses the camera for photos and, when you choose to enable it, trainer-led Spotter sessions.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>Fredoka-Regular.ttf</string>
@@ -35,6 +37,7 @@
 		<string>Nunito-Bold.ttf</string>
 		<string>Nunito-SemiBold.ttf</string>
 		<string>Nunito-Light.ttf</string>
+		<string>Nunito-ExtraBold.ttf</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict>

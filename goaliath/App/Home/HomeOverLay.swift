@@ -22,6 +22,8 @@ struct HomeOverLay: View {
     var pinnedActivity: GoaliathScheduleActivity? = nil
     var now: Date = Date()
     var onPinnedTap: ((GoaliathScheduleActivity) -> Void)? = nil
+    /// Fired on an actual user tap, not on automatic selection or feed refresh.
+    var onDiscoverySelect: ((CardData) -> Void)? = nil
     @EnvironmentObject private var live: GoaliathLiveStore
     @State private var showSchedule = false
 
@@ -49,6 +51,7 @@ struct HomeOverLay: View {
                     onPinnedTap?(pinnedActivity)
                 } else {
                     selectedCard = incoming
+                    onDiscoverySelect?(incoming)
                 }
             }
         )
@@ -83,6 +86,12 @@ struct HomeOverLay: View {
             GoaliathSavedTimelineView(activities: live.schedule, onSetStatus: { item,status in
                 _Concurrency.Task { @MainActor in
                     do { try await live.setActivityStatus(item, to: status) }
+                    catch { live.errorMessage = error.localizedDescription }
+                }
+            }, onEditActivity: { item, title, details, starts, ends, location in
+                _Concurrency.Task { @MainActor in
+                    do { try await live.editActivity(id: item.id, title: title, details: details,
+                        startsAt: starts, endsAt: ends, location: location) }
                     catch { live.errorMessage = error.localizedDescription }
                 }
             })

@@ -7,6 +7,9 @@ struct GoaliathPinnedActivityDetailView: View {
     let onChangeStatus: (TimelineScheduleStatus) -> Void
     var onOpenActivity: ((GoaliathScheduleActivity) -> Void)? = nil
     var canUpdateStatus: Bool = true
+    var onEditActivity: ((String, String, Date, Date?, String) -> Void)? = nil
+    @State private var showEdit = false
+    @State private var showSpotter = false
 
     @Environment(\.dismiss) private var dismiss
     private let navy = Color(red: 0.149, green: 0.231, blue: 0.333)
@@ -44,6 +47,19 @@ struct GoaliathPinnedActivityDetailView: View {
                         Label(location, systemImage: "mappin")
                     }
                     Divider()
+                    if activity.kind == .workout {
+                        actionButton("Open Goaliath Spotter", icon: "figure.strengthtraining.traditional",
+                                     prominent: true, requiresMutation: false) {
+                            showSpotter = true
+                        }
+                        Text("Spotter opens recorded, live, or partner sessions that have been booked through Goaliath.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if onEditActivity != nil && activity.kind != .workout {
+                        actionButton("Edit activity", icon: "square.and.pencil", prominent: false, requiresMutation: false) {
+                            showEdit = true
+                        }
+                    }
                     if !canUpdateStatus {
                         Text("Connect schedule actions to enable status changes.")
                             .font(.caption).foregroundStyle(.secondary)
@@ -54,7 +70,7 @@ struct GoaliathPinnedActivityDetailView: View {
                         }
                     }
                     if activity.status == .scheduled || activity.status == .confirmed {
-                        if isDue {
+                        if isDue && activity.kind != .workout {
                             actionButton("Begin", icon: "play.fill", prominent: true) {
                                 onChangeStatus(.inProgress)
                             }
@@ -67,8 +83,13 @@ struct GoaliathPinnedActivityDetailView: View {
                             onChangeStatus(.skipped)
                         }
                     } else if activity.status == .inProgress {
-                        actionButton("Completed", icon: "checkmark.circle.fill", prominent: true) {
-                            onChangeStatus(.completed)
+                        if activity.kind != .workout {
+                            actionButton("Completed", icon: "checkmark.circle.fill", prominent: true) {
+                                onChangeStatus(.completed)
+                            }
+                        } else {
+                            Text("Finish booked workouts from Goaliath Spotter to keep progress in sync.")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                         actionButton("Cancel activity", icon: "xmark.circle", prominent: false) {
                             onChangeStatus(.cancelled)
@@ -89,6 +110,16 @@ struct GoaliathPinnedActivityDetailView: View {
                     Button("Done") { dismiss() }
                 }
             }
+        }
+        .sheet(isPresented: $showEdit) {
+            GoaliathOwnerActivityEditSheet(title: activity.title, details: activity.details,
+                startsAt: activity.startsAt, endsAt: activity.endsAt, location: activity.location ?? "") {
+                title, details, startsAt, endsAt, location in
+                onEditActivity?(title, details, startsAt, endsAt, location)
+            }
+        }
+        .fullScreenCover(isPresented: $showSpotter) {
+            GoaliathSpotterSessionView(activity: activity)
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)

@@ -10,6 +10,8 @@ enum RequestPostAction {
     case askForDetails(postId: String, question: String)
     case skip(postId: String)
     case report(postId: String, reason: String, notes: String)
+    case edit(postId: String, subject: String, body: String, expiresAt: Date?)
+    case end(postId: String)
 }
 
 private enum RequestPostDestination: String, Identifiable {
@@ -28,7 +30,11 @@ struct RequestPostCardView: View {
     /// Optional async provider which returns the full reply list for a post ID.
     /// Your networking layer owns fetching and authorization.
     let onLoadReplies: ((String) async throws -> [RequestPostReply])?
+    let onReplyToPost: ((String, String, String) async throws -> Void)?
     var onAction: ((RequestPostAction) -> Void)?
+    let isOwner: Bool
+    @State private var showOwnerEdit = false
+    @State private var confirmEnd = false
 
     @State private var destination: RequestPostDestination?
 
@@ -37,13 +43,17 @@ struct RequestPostCardView: View {
         description: String,
         replies: [RequestPostReply] = [],
         onLoadReplies: ((String) async throws -> [RequestPostReply])? = nil,
-        onAction: ((RequestPostAction) -> Void)? = nil
+        onReplyToPost: ((String, String, String) async throws -> Void)? = nil,
+        onAction: ((RequestPostAction) -> Void)? = nil,
+        isOwner: Bool = false
     ) {
         self.post = post
         self.description = description
         self.replies = replies
         self.onLoadReplies = onLoadReplies
+        self.onReplyToPost = onReplyToPost
         self.onAction = onAction
+        self.isOwner = isOwner
     }
 
     private let ink = Color(red: 0.15, green: 0.23, blue: 0.33)
@@ -66,11 +76,19 @@ struct RequestPostCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 17) {
             header
-            authorRow
+            if !isOwner { authorRow }
+            // Preserve the update headline, with original title and body below it.
             requestContent
             timeline
             RequestPostMediaView(post: post)
-            replySummary
+            if isOwner {
+                GoaliathOwnerResponsesView(recordId: post.postId,
+                    reportedCount: post.postResponseCount,
+                    initialPostReplies: replies, loadPostReplies: onLoadReplies,
+                    ownerId: post.posterId, onReplyToPost: onReplyToPost)
+            } else {
+                replySummary
+            }
             actionButtons
         }
         .padding(18)
@@ -80,6 +98,16 @@ struct RequestPostCardView: View {
             RoundedRectangle(cornerRadius: 24)
                 .strokeBorder(Color.black.opacity(0.04), lineWidth: 1)
         }
+        .sheet(isPresented: $showOwnerEdit) {
+            GoaliathOwnerPostEditSheet(kind: "request", subject: post.subject, body: description,
+                                      expiresAt: post.expiresAt) { title, body, expiry in
+                onAction?(.edit(postId: post.postId, subject: title, body: body, expiresAt: expiry))
+            }
+        }
+        .confirmationDialog("End your request?", isPresented: $confirmEnd) {
+            Button("End Request", role: .destructive) { onAction?(.end(postId: post.postId)) }
+            Button("Cancel", role: .cancel) { }
+        } message: { Text("This closes the request to new responses and matching.") }
         .sheet(item: $destination) { selected in
             NavigationStack {
                 switch selected {
@@ -123,7 +151,7 @@ struct RequestPostCardView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("NEW REQUEST", systemImage: "person.2.fill")
+                Label(isOwner ? "REQUEST UPDATE" : "NEW REQUEST", systemImage: "person.2.fill")
                     .font(.system(size: 11, weight: .heavy, design: .rounded))
                     .tracking(1)
                     .foregroundStyle(green)
@@ -135,11 +163,12 @@ struct RequestPostCardView: View {
                 }
             }
 
-            Text("\(firstName) could use your help")
+            Text(isOwner ? (post.ownerUpdate == "new_response" ? "Your request has a response" : "Your request is expiring") : "\(firstName) could use your help")
                 .font(.system(size: 28, weight: .bold, design: .rounded))
                 .foregroundStyle(ink)
                 .fixedSize(horizontal: false, vertical: true)
 
+            if !isOwner {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "star.fill")
                     .foregroundStyle(.orange)
@@ -152,6 +181,7 @@ struct RequestPostCardView: View {
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.orange.opacity(0.2), in: RoundedRectangle(cornerRadius: 14))
+            }
         }
     }
 
@@ -245,6 +275,12 @@ struct RequestPostCardView: View {
 
     private var actionButtons: some View {
         VStack(spacing: 11) {
+            if isOwner {
+                HStack(spacing: 11) {
+                    RequestActionButton(title: "Edit request", color: green, emphasis: .solid) { showOwnerEdit = true }
+                    RequestActionButton(title: "End Request", color: Color.red, emphasis: .soft) { confirmEnd = true }
+                }
+            } else {
             HStack(spacing: 11) {
                 RequestActionButton(
                     title: "Respond Now", color: green, emphasis: .solid
@@ -266,6 +302,7 @@ struct RequestPostCardView: View {
                     title: "Report Abuse", color: Color(red: 0.77, green: 0.22, blue: 0.32),
                     emphasis: .soft
                 ) { destination = .report }
+            }
             }
         }
     }

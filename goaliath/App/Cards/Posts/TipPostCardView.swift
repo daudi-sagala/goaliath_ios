@@ -7,6 +7,8 @@ enum TipPostAction {
     case addToSchedule(postId: String, at: Date, target: TipScheduleTarget)
     case ignore(postId: String)
     case report(postId: String, reason: String, notes: String)
+    case edit(postId: String, subject: String, body: String, expiresAt: Date?)
+    case end(postId: String)
 }
 
 /// The selected item to schedule. An entire tip can be scheduled as a reminder;
@@ -32,7 +34,11 @@ struct TipPostCardView: View {
     let description: String
     var replies: [RequestPostReply] = []
     var onLoadReplies: ((String) async throws -> [RequestPostReply])? = nil
+    var onReplyToPost: ((String, String, String) async throws -> Void)? = nil
     var onAction: ((TipPostAction) -> Void)? = nil
+    var isOwner: Bool = false
+    @State private var showOwnerEdit = false
+    @State private var confirmEnd = false
 
     @State private var destination: TipPostDestination?
 
@@ -52,12 +58,12 @@ struct TipPostCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 17) {
             header
-            GoaliathSocialAuthorRow(
+            if !isOwner { GoaliathSocialAuthorRow(
                 name: post.posterName,
                 avatarURL: post.posterImageURL,
                 role: post.posterRole,
                 location: post.posterLocation
-            )
+            ) }
             VStack(alignment: .leading, spacing: 9) {
                 Text(post.subject.isEmpty ? "A useful idea" : post.subject)
                     .font(.system(size: 21, weight: .bold, design: .rounded))
@@ -77,11 +83,18 @@ struct TipPostCardView: View {
                 }
             }
             GoaliathSocialMediaGallery(post: post)
-            GoaliathSocialReplySummary(
-                count: post.postResponseCount,
-                avatarURLs: post.responderImageUrls,
-                tint: accent
-            ) { destination = .replies }
+            if isOwner {
+                GoaliathOwnerResponsesView(recordId: post.postId,
+                    reportedCount: post.postResponseCount,
+                    initialPostReplies: replies, loadPostReplies: onLoadReplies,
+                    ownerId: post.posterId, onReplyToPost: onReplyToPost)
+            } else {
+                GoaliathSocialReplySummary(
+                    count: post.postResponseCount,
+                    avatarURLs: post.responderImageUrls,
+                    tint: accent
+                ) { destination = .replies }
+            }
             buttons
         }
         .padding(18)
@@ -91,6 +104,16 @@ struct TipPostCardView: View {
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .strokeBorder(Color.black.opacity(0.04), lineWidth: 1)
         }
+        .sheet(isPresented: $showOwnerEdit) {
+            GoaliathOwnerPostEditSheet(kind: "tip", subject: post.subject, body: description,
+                                      expiresAt: post.expiresAt) { title, body, expiry in
+                onAction?(.edit(postId: post.postId, subject: title, body: body, expiresAt: expiry))
+            }
+        }
+        .confirmationDialog("End your tip?", isPresented: $confirmEnd) {
+            Button("End Tip", role: .destructive) { onAction?(.end(postId: post.postId)) }
+            Button("Cancel", role: .cancel) { }
+        } message: { Text("This closes the tip to new responses and distribution.") }
         .sheet(item: $destination) { selected in
             NavigationStack {
                 switch selected {
@@ -142,7 +165,7 @@ struct TipPostCardView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("COMMUNITY TIP")
+                Text(isOwner ? "TIP UPDATE" : "COMMUNITY TIP")
                     .font(.system(size: 11, weight: .heavy, design: .rounded))
                     .tracking(1)
                     .foregroundStyle(accent)
@@ -153,10 +176,11 @@ struct TipPostCardView: View {
                         .foregroundStyle(GoaliathSocialPalette.danger)
                 }
             }
-            Text("\(firstName) has an idea for you")
+            Text(isOwner ? (post.ownerUpdate == "new_response" ? "Your tip has a response" : "Your tip is expiring") : "\(firstName) has an idea for you")
                 .font(.system(size: 28, weight: .bold, design: .rounded))
                 .foregroundStyle(ink)
                 .fixedSize(horizontal: false, vertical: true)
+            if !isOwner {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "lightbulb.fill")
                     .foregroundStyle(.orange)
@@ -169,11 +193,18 @@ struct TipPostCardView: View {
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.orange.opacity(0.16), in: RoundedRectangle(cornerRadius: 14))
+            }
         }
     }
 
     private var buttons: some View {
         VStack(spacing: 11) {
+            if isOwner {
+                HStack(spacing: 11) {
+                    GoaliathSocialActionButton(title: "Edit tip", color: accent) { showOwnerEdit = true }
+                    GoaliathSocialActionButton(title: "End Tip", color: GoaliathSocialPalette.danger, style: .secondary) { confirmEnd = true }
+                }
+            } else {
             HStack(spacing: 11) {
                 GoaliathSocialActionButton(title: "Respond to Tip", color: accent) {
                     destination = .respond
@@ -189,6 +220,7 @@ struct TipPostCardView: View {
                 GoaliathSocialActionButton(title: "Report Abuse", color: GoaliathSocialPalette.danger, style: .secondary) {
                     destination = .report
                 }
+            }
             }
         }
     }

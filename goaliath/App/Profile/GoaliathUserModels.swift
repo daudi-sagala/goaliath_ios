@@ -25,6 +25,10 @@ struct UserProfile: Codable, Identifiable, Equatable {
         return text.isEmpty ? username : text
     }
     var activeGoals: [UserGoal] { goals.filter { $0.status == .active } }
+    
+    var avatarID: String? = nil
+     var profilePictureKind: String? = nil
+     var profilePictureOnboardingCompleted: Bool? = nil
 }
 
 // Server balance is authoritative. Do not derive spendable balance from

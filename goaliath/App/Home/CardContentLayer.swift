@@ -16,6 +16,9 @@ struct CardContentLayer: View {
     var onLoadMemberConversation: ((String) async throws -> GoaliathMemberConversationData)? = nil
     var onMessageAction: ((GoaliathConversationAction) -> Void)? = nil
     var onLoadPostReplies: ((String) async throws -> [RequestPostReply])? = nil
+    var onReplyToPost: ((String, String, String) async throws -> Void)? = nil
+    var onLoadSuggestionResponses: ((String) async throws -> [GoaliathSuggestionResponse])? = nil
+    var onLoadMessages: ((String) async throws -> [GoaliathConversationEntry])? = nil
     var onRequestPostAction: ((RequestPostAction) -> Void)? = nil
     var onTipPostAction: ((TipPostAction) -> Void)? = nil
     var onCommentPostAction: ((CommentPostAction) -> Void)? = nil
@@ -23,7 +26,7 @@ struct CardContentLayer: View {
 
     private let customCardTypes: Set<String> = [
         "post", "message", "gift", "userStatus", "suggestedMeal",
-        "workout", "task", "activity"
+        "workout", "task", "activity", "nudge"
     ]
 
     var body: some View {
@@ -52,7 +55,7 @@ struct CardContentLayer: View {
     @ViewBuilder
     private var detailView: some View {
         switch selectedCard.cardDataTypeId {
-        case "gift", "userStatus", "suggestedMeal", "workout", "task", "activity":
+        case "gift", "userStatus", "suggestedMeal", "workout", "task", "activity", "nudge":
             GoaliathCardUpdateRouterView(
                 card: selectedCard,
                 currentUserId: currentUserId,
@@ -60,13 +63,16 @@ struct CardContentLayer: View {
                 onAction: onCardUpdateAction,
                 onOpenStatusChat: onOpenStatusChat,
                 onLoadMemberConversation: onLoadMemberConversation,
-                onMessageAction: onMessageAction
+                onMessageAction: onMessageAction,
+                onLoadSuggestionResponses: onLoadSuggestionResponses
             )
         case "post", "message":
             GoaliathPostMessageCardRouterView(
                 card: selectedCard,
                 currentUserId: currentUserId,
                 onLoadReplies: onLoadPostReplies,
+                onReplyToPost: onReplyToPost,
+                onLoadMessages: onLoadMessages,
                 onRequestAction: onRequestPostAction,
                 onTipAction: onTipPostAction,
                 onCommentAction: onCommentPostAction,
@@ -74,6 +80,10 @@ struct CardContentLayer: View {
                
                
             )
+        case "nudge":
+            if let nudge = selectedCard.cardDataType.nudge {
+                GoaliathOpportunityNudgeView(nudge: nudge)
+            } else { MissingCardPayload() }
         case "formData":
             if let data = selectedCard.cardDataType.formData {
                 FormCardDetails(form: data, onSubmit: onSubmitForm)

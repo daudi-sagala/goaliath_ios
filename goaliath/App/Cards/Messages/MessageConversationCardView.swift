@@ -44,6 +44,7 @@ enum GoaliathConversationAction {
 // MARK: - Dedicated chat card
 
 struct MessageConversationCardView: View {
+    @State private var realtimeRevision = 0
     let message: Message
     /// Supply the actual signed-in ID to identify outgoing messages accurately.
     let currentUserId: String
@@ -94,7 +95,11 @@ struct MessageConversationCardView: View {
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .strokeBorder(Color.black.opacity(0.04), lineWidth: 1)
         }
-        .task(id: message.conversationId) {
+         .onReceive(NotificationCenter.default.publisher(for: .goaliathRealtimeDidChange)) { notice in
+            let domains = notice.userInfo?["domains"] as? Set<String> ?? []
+            if !domains.isDisjoint(with: ["chat"]) { realtimeRevision &+= 1 }
+        }
+        .task(id: "\(message.conversationId):\(realtimeRevision)") {
             if onLoadMessages != nil {
                 await refreshMessages()
             } else {

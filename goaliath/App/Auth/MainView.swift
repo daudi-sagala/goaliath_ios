@@ -1,9 +1,10 @@
 import SwiftUI
 
 /// The only app-level navigation gate:
-/// restoring -> WelcomeView (signed out) -> HomeView (verified session).
+/// restoring -> WelcomeView (signed out) -> profile onboarding -> HomeView.
 /// All protected API requests use the same Better Auth token as GoaliathAuthStore.
 struct MainView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var auth = GoaliathAuthStore()
     @StateObject private var live = GoaliathLiveStore(api: GoaliathAPIClient(
         baseURL: GoaliathAuthConfig.apiBaseURL,
@@ -35,47 +36,31 @@ struct MainView: View {
         .task(id: auth.user?.id) {
             // Avoid showing a previous account's profile, cards, or schedule.
             live.clear()
-            if auth.user != nil {
-                await live.refresh()
+            if let user = auth.user {
+                await live.startRealtime(userID: user.id)
             }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, let user = auth.user, !live.isPreviewMode {
+                _Concurrency.Task { await live.startRealtime(userID: user.id) }
+            } else if phase == .background { live.stopRealtime() }
         }
     }
 
     @ViewBuilder
     private func signedInContent(geometry: GeometryProxy) -> some View {
-        if live.profile != nil {
-            ZStack(alignment: .top) {
-                HomeView(
-                    geometry: geometry,
-                    cardData: live.cards,
-                    scheduleActivities: live.isPreviewMode ? nil : live.schedule,
-                    onSetScheduleStatus: { activity, status in
-                        _Concurrency.Task { @MainActor in
-                            do { try await live.setActivityStatus(activity, to: status) }
-                            catch { live.errorMessage = error.localizedDescription }
-                        }
-                    },
-                    onSignOut: { _Concurrency.Task { await auth.signOut() } }
-                )
-                if live.isPreviewMode {
-                    VStack(spacing: 6) {
-                        Text("UI PREVIEW · Sample data · No server writes")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.white)
-                        Button("Try live Home") {
-//                            _Concurrency.Task { await live.retryLive() }
-                        }
-                        .font(.caption.weight(.semibold))
-                        .buttonStyle(.borderedProminent)
-                        .tint(.white)
-                        .foregroundStyle(.black)
-                        .disabled(live.loading)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 14))
-                    .padding(.top, 8)
+        if let profile = live.profile,
+           live.isPreviewMode || profile.userId == auth.user?.id {
+            if !live.isPreviewMode && profile.profilePictureOnboardingCompleted != true {
+                ProfilePictureSetupView(
+                    firstName: profile.firstName,
+                    lastName: profile.lastName
+                ) { selection in
+                    try await live.completeProfilePictureOnboarding(selection)
                 }
+                .id(profile.userId)
+            } else {
+                homeContent(geometry: geometry)
             }
         } else if let error = live.errorMessage {
             VStack(spacing: 18) {
@@ -117,6 +102,54 @@ struct MainView: View {
                     .foregroundStyle(.secondary)
                 Button("Sign out") { _Concurrency.Task { await auth.signOut() } }
                     .font(.subheadline)
+            }
+        }
+    }
+    private func homeContent(geometry: GeometryProxy) -> some View {
+        ZStack(alignment: .top) {
+            HomeView(
+                geometry: geometry,
+                cardData: live.cards,
+                scheduleActivities: live.isPreviewMode ? nil : live.schedule,
+                onSetScheduleStatus: { activity, status in
+                    _Concurrency.Task { @MainActor in
+                        do { try await live.setActivityStatus(activity, to: status) }
+                        catch { live.errorMessage = error.localizedDescription }
+                    }
+                },
+                onSignOut: { _Concurrency.Task { await auth.signOut() } }
+            )
+            if !live.isPreviewMode && live.realtimeState != .connected {
+                Text("Live updates reconnecting · data may be delayed")
+                    .font(.caption2)
+                    .padding(.horizontal, 12).padding(.vertical, 5)
+                    .background(.regularMaterial, in: Capsule())
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, 4)
+                    .allowsHitTesting(false)
+            }
+            #if DEBUG
+            if !live.isPreviewMode && live.feedPolicyVersion != "owner-aware-v5.1" {
+                Text("FEED API VERSION UNVERIFIED · Check Render deployment")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Color.orange.opacity(0.9), in: Capsule())
+                    .padding(.top, 8)
+                    .allowsHitTesting(false)
+            }
+            #endif
+            if live.isPreviewMode {
+                Text("UI PREVIEW · Sample data · No server writes")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Color.black.opacity(0.75), in: Capsule())
+                    .padding(.top, 8)
+                    .allowsHitTesting(false)
+                    .accessibilityLabel("UI preview, sample data. No server writes.")
             }
         }
     }
