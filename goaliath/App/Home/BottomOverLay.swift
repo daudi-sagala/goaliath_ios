@@ -174,6 +174,9 @@ struct BottomTileItemView: View {
 
         switch card.cardDataTypeId {
 
+        case "goalResolution":
+            return .icon("target", .green)
+
         case "nudge":
             return .icon("sparkles", .orange)
 

@@ -135,7 +135,7 @@ struct UserProfileView: View {
                 GoaliathMenuTag(text: "\(profile.activeGoals.count) active", tint: GoaliathMenuStyle.green)
             }
             if profile.goals.isEmpty {
-                GoaliathMenuPanel { Text("No goals yet. Add your first goal from the timeline.").foregroundStyle(GoaliathMenuStyle.muted) }
+                GoaliathMenuPanel { Text("No goals yet. Add your first goal from Goals & Resolutions in the menu.").foregroundStyle(GoaliathMenuStyle.muted) }
             } else {
                 ForEach(profile.goals) { goal in
                     GoaliathGoalRowView(goal: goal)

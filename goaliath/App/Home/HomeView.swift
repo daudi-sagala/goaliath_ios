@@ -53,8 +53,30 @@ struct HomeView: View {
         return schedule.first(where: { $0.id == pinnedID })
     }
 
+    private var goalResolutionCards: [CardData] {
+        guard let profile = live.profile, !profile.userId.isEmpty else { return [] }
+        let next = UserDefaults.standard.object(forKey: GoaliathGoalResolutionPolicy.key(for: profile.userId)) as? Date
+        guard GoaliathGoalResolutionPolicy.isDue(activeCount: profile.activeGoals.count, next: next, now: now) else { return [] }
+        return [GoaliathGoalResolutionCard.card]
+    }
+
+    private func finishGoalResolutionCard() {
+        guard let id = live.profile?.userId else { return }
+        let time = Date()
+        UserDefaults.standard.set(time.addingTimeInterval(GoaliathGoalResolutionPolicy.interval), forKey: GoaliathGoalResolutionPolicy.key(for: id))
+        now = time
+        if selectedCard.cardDataTypeId == GoaliathGoalResolutionCard.type {
+            cardGroupIndex = 0
+            selectedCard = allowedCards.first ?? GoaliathLiveEmptyCard.placeholder
+        } else if let index = rotatingPool.firstIndex(where: { $0.cardDataId == selectedCard.cardDataId }) {
+            cardGroupIndex = index / discoverySlotCount
+        }
+    }
+
+    private var goalResolutionIsDue: Bool { !goalResolutionCards.isEmpty }
+
     private var allowedCards: [CardData] {
-        live.nudges.map(\.card) + GoaliathCardOwnerPolicy.filter(cardData, userId: live.profile?.userId ?? "")
+        goalResolutionCards + live.nudges.map(\.card) + GoaliathCardOwnerPolicy.filter(cardData, userId: live.profile?.userId ?? "")
     }
 
     private var rotatingPool: [CardData] {
@@ -269,7 +291,8 @@ struct HomeView: View {
                     onCommentPostAction: { action in
                         _Concurrency.Task { await handleCommentAction(action) }
                     },
-                    onSubmitForm: { response in try await live.submitQuestionnaire(response) })
+                    onSubmitForm: { response in try await live.submitQuestionnaire(response) },
+                    onFinishGoalResolution: { finishGoalResolutionCard() })
                 HomeOverLay(
                     geometry: geometry,
                     showMenu: $showMenu,
@@ -315,6 +338,10 @@ struct HomeView: View {
                     },
                     onSignOut: onSignOut == nil ? nil : {
                         showSignOutConfirmation = true
+                    },
+                    onOpenGoals: {
+                        showMenu = false
+                        showGoals = true
                     }
                 )
                 .frame(width: geometry.size.width * 0.72)
@@ -338,9 +365,19 @@ struct HomeView: View {
             if !live.isPreviewMode { demoChats.applySnapshot(items) }
         }
         .onChange(of: scheduleSignature) { _ in reconcilePin(at: Date()) }
+        .onChange(of: goalResolutionIsDue) { due in
+            // On insertion/removal, keep the selected tile visible if possible.
+            if !due && selectedCard.cardDataTypeId == GoaliathGoalResolutionCard.type {
+                selectedCard = allowedCards.first ?? GoaliathLiveEmptyCard.placeholder
+                cardGroupIndex = 0
+            } else if let index = rotatingPool.firstIndex(where: { $0.cardDataId == selectedCard.cardDataId }) {
+                cardGroupIndex = index / discoverySlotCount
+            }
+        }
         .onReceive(live.$nudges) { fresh in
-            if !hasSelectedCard, let first = fresh.first {
-                selectedCard = first.card
+            if selectedCard.cardDataTypeId == GoaliathGoalResolutionCard.type, !goalResolutionCards.isEmpty { return }
+            if !hasSelectedCard, let first = (goalResolutionCards + fresh.map(\.card)).first {
+                selectedCard = first
                 cardGroupIndex = 0
             } else if let same = fresh.first(where: { "nudge:\($0.id)" == selectedCard.cardDataId }) {
                 selectedCard = same.card
@@ -357,7 +394,7 @@ struct HomeView: View {
                 cardGroupIndex = 0
                 return
             }
-            let eligible = live.nudges.map(\.card) + GoaliathCardOwnerPolicy.filter(refreshed, userId: viewer)
+            let eligible = goalResolutionCards + live.nudges.map(\.card) + GoaliathCardOwnerPolicy.filter(refreshed, userId: viewer)
             if let newer = eligible.first(where: { $0.cardDataId == selectedCard.cardDataId }) {
                 selectedCard = newer
             } else if openedOwnerResponseID == selectedCard.cardDataId,
@@ -387,8 +424,17 @@ struct HomeView: View {
             now = latest
             reconcilePin(at: latest)
             guard !showMenu, !showGoals, activeMenuDestination == nil,
-                  openedPinnedActivity == nil else { return }
-            changeCardGroup(.next)
+                  openedPinnedActivity == nil, scenePhase == .active else { return }
+            if selectedCard.cardDataTypeId == GoaliathGoalResolutionCard.type {
+                if goalResolutionCards.isEmpty {
+                    selectedCard = allowedCards.first ?? GoaliathLiveEmptyCard.placeholder
+                    cardGroupIndex = 0
+                }
+                return
+            }
+            if selectedCard.cardDataId.isEmpty, let first = allowedCards.first {
+                cardGroupIndex = 0; selectedCard = first
+            } else { changeCardGroup(.next) }
         }
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: showMenu)
         .confirmationDialog("Sign out of Goaliath?", isPresented: $showSignOutConfirmation, titleVisibility: .visible) {

@@ -175,6 +175,7 @@ private extension TimelineCreationKind {
 private extension String {
     var pinnedCardSymbol: String {
         switch self {
+        case "goalResolution": return "target"
         case "message": return "bubble.left.fill"
         case "post": return "person.2.fill"
         case "gift": return "gift.fill"

@@ -24,9 +24,11 @@ struct CardContentLayer: View {
     var onCommentPostAction: ((CommentPostAction) -> Void)? = nil
     var onSubmitForm: ((FormResponse) async throws -> Void)? = nil
 
+    var onFinishGoalResolution: (() -> Void)? = nil
+
     private let customCardTypes: Set<String> = [
         "post", "message", "gift", "userStatus", "suggestedMeal",
-        "workout", "task", "activity", "nudge"
+        "workout", "task", "activity", "nudge", "goalResolution"
     ]
 
     var body: some View {
@@ -84,6 +86,8 @@ struct CardContentLayer: View {
             if let nudge = selectedCard.cardDataType.nudge {
                 GoaliathOpportunityNudgeView(nudge: nudge)
             } else { MissingCardPayload() }
+        case "goalResolution":
+            GoaliathGoalResolutionCardView(onFinished: onFinishGoalResolution)
         case "formData":
             if let data = selectedCard.cardDataType.formData {
                 FormCardDetails(form: data, onSubmit: onSubmitForm)

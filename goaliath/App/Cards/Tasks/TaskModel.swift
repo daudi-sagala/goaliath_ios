@@ -11,6 +11,8 @@ struct Task: Codable {
     var image_urls: [String]? = nil
     var video_urls: [String]? = nil
     var gif_urls: [String]? = nil
+    var suggestionCategory: String? = nil
+    var estimatedDurationMinutes: Int? = nil
 
     let taskId: String
     let title: String

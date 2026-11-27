@@ -7,7 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-        A11000000000000000000001 /* SocketIO in Frameworks */ = {isa = PBXBuildFile; productRef = A11000000000000000000003 /* SocketIO */; };
+		A11000000000000000000001 /* SocketIO in Frameworks */ = {isa = PBXBuildFile; productRef = A11000000000000000000003 /* SocketIO */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -183,7 +183,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-                A11000000000000000000001 /* SocketIO in Frameworks */,
+				A11000000000000000000001 /* SocketIO in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -244,7 +244,7 @@
 			);
 			name = goaliath;
 			packageProductDependencies = (
-                A11000000000000000000003 /* SocketIO */,
+				A11000000000000000000003 /* SocketIO */,
 			);
 			productName = goaliath;
 			productReference = 274FF0AD30A0227400C4C4D1 /* goaliath.app */;
@@ -328,7 +328,9 @@
 			);
 			mainGroup = 274FF0A430A0227400C4C4D1;
 			minimizedProjectReferenceProxies = 1;
-            packageReferences = (A11000000000000000000002 /* XCRemoteSwiftPackageReference SocketIO */,);
+			packageReferences = (
+				A11000000000000000000002 /* XCRemoteSwiftPackageReference "socket.io-client-swift" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 274FF0AE30A0227400C4C4D1 /* Products */;
 			projectDirPath = "";
@@ -401,17 +403,6 @@
 			targetProxy = 274FF0C530A0227600C4C4D1 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
-
-/* Begin XCRemoteSwiftPackageReference section */
-        A11000000000000000000002 /* XCRemoteSwiftPackageReference SocketIO */ = {
-            isa = XCRemoteSwiftPackageReference;
-            repositoryURL = "https://github.com/socketio/socket.io-client-swift.git";
-            requirement = {kind = upToNextMajorVersion; minimumVersion = 16.1.1; };
-        };
-/* End XCRemoteSwiftPackageReference section */
-/* Begin XCSwiftPackageProductDependency section */
-        A11000000000000000000003 /* SocketIO */ = {isa = XCSwiftPackageProductDependency; package = A11000000000000000000002; productName = SocketIO; };
-/* End XCSwiftPackageProductDependency section */
 
 /* Begin XCBuildConfiguration section */
 		274FF0CC30A0227600C4C4D1 /* Debug */ = {
@@ -739,6 +730,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		A11000000000000000000002 /* XCRemoteSwiftPackageReference "socket.io-client-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/socketio/socket.io-client-swift.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 16.1.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A11000000000000000000003 /* SocketIO */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A11000000000000000000002 /* XCRemoteSwiftPackageReference "socket.io-client-swift" */;
+			productName = SocketIO;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 274FF0A530A0227400C4C4D1 /* Project object */;
 }

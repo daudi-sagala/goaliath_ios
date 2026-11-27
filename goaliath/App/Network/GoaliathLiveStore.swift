@@ -157,6 +157,127 @@ final class GoaliathLiveStore: ObservableObject {
         try await task.value
     }
 
+    // Goal picker uses the existing authoritative goal endpoint and socket-backed store.
+    func goalCatalog() async throws -> [GoaliathGoalCatalogEntry] {
+        try requireLiveData()
+        let epoch = generation
+        guard let token = try await api.bearerToken(), generation == epoch else { throw CancellationError() }
+        let sessionAPI = GoaliathAPIClient(baseURL: api.baseURL, bearerToken: { token })
+        let result: GoaliathGoalCatalogResponse = try await sessionAPI.request("v1/goals/catalog")
+        guard generation == epoch else { throw CancellationError() }
+        return result.goals
+    }
+
+    func addPickerGoal(title: String, category: UserGoalCategory, isPublic: Bool) async throws -> UserGoal {
+        try requireLiveData()
+        let epoch = generation
+        guard let viewer = profile?.userId, let token = try await api.bearerToken(), generation == epoch else { throw CancellationError() }
+        let sessionAPI = GoaliathAPIClient(baseURL: api.baseURL, bearerToken: { token })
+        let result: LiveGoalResult = try await sessionAPI.request("v1/goals", method: "POST",
+            body: PickerGoalInput(title: title, category: category.rawValue, isPublic: isPublic))
+        guard generation == epoch, profile?.userId == viewer else { throw CancellationError() }
+        // Update immediately with the committed server response, then reconcile.
+        if var current = profile, !current.goals.contains(where: { $0.id == result.goal.id }) {
+            current.goals.insert(result.goal, at: 0)
+            profile = current
+        }
+        _Concurrency.Task { @MainActor [weak self] in
+            guard let self, self.generation == epoch else { return }
+            try? await self.synchronize()
+        }
+        return result.goal
+    }
+
+    // Composer calls pin the verified session to the operation. A failed refresh after
+    // a committed mutation must never be presented as a failed save or gift.
+    private func composerSession() async throws -> (api: GoaliathAPIClient, epoch: UUID, viewer: String) {
+        try requireLiveData()
+        let epoch = generation
+        guard let viewer = profile?.userId, let token = try await api.bearerToken(),
+              generation == epoch, profile?.userId == viewer else { throw CancellationError() }
+        return (GoaliathAPIClient(baseURL: api.baseURL, bearerToken: { token }), epoch, viewer)
+    }
+    private func checkComposerSession(_ epoch: UUID, _ viewer: String) throws {
+        guard generation == epoch, profile?.userId == viewer else { throw CancellationError() }
+    }
+    private func reconcileComposer(_ epoch: UUID) {
+        _Concurrency.Task { @MainActor [weak self] in
+            guard let self, self.generation == epoch else { return }
+            await self.refresh()
+        }
+    }
+    func addPickerGoals(_ input: [GoaliathGoalSelection]) async throws -> [UserGoal] {
+        let session = try await composerSession()
+        let result: GoaliathGoalBatchResponse = try await session.api.request("v1/goals/batch", method: "POST", body: GoaliathGoalBatchRequest(goals: input))
+        try checkComposerSession(session.epoch, session.viewer)
+        if var current = profile {
+            let ids = Set(result.goals.map(\.id))
+            current.goals.removeAll { ids.contains($0.id) }
+            current.goals.insert(contentsOf: result.goals, at: 0)
+            profile = current
+        }
+        reconcileComposer(session.epoch)
+        return result.goals
+    }
+    private func composerPath(_ path: String, query: [URLQueryItem]) -> String {
+        var components = URLComponents()
+        components.path = path
+        components.queryItems = query
+        return components.string ?? path
+    }
+    func composerActivities(kind: String, search: String) async throws -> [GoaliathActivityCatalogItem] {
+        let session = try await composerSession()
+        let path = composerPath("v1/activity-catalog", query: [.init(name: "kind", value: kind), .init(name: "q", value: search)])
+        let response: GoaliathActivityCatalogEnvelope = try await session.api.request(path)
+        try checkComposerSession(session.epoch, session.viewer)
+        return response.items
+    }
+    func composerGiftRecipients(search: String) async throws -> [GoaliathGiftRecipient] {
+        let session = try await composerSession()
+        let path = composerPath("v1/tokens/recipients", query: [.init(name: "q", value: search)])
+        let response: GoaliathGiftRecipientsEnvelope = try await session.api.request(path)
+        try checkComposerSession(session.epoch, session.viewer)
+        return response.members
+    }
+    func composerCreatePost(_ body: GoaliathComposerPostInput) async throws {
+        let session = try await composerSession()
+        let _: LivePostResult = try await session.api.request("v1/posts", method: "POST", body: body)
+        try checkComposerSession(session.epoch, session.viewer)
+        reconcileComposer(session.epoch)
+    }
+    func composerCreateSuggestion(_ body: GoaliathComposerSuggestionInput) async throws {
+        let session = try await composerSession()
+        let _: GoaliathComposerSuggestionResult = try await session.api.request("v1/suggestions", method: "POST", body: body)
+        try checkComposerSession(session.epoch, session.viewer)
+        reconcileComposer(session.epoch)
+    }
+    func composerCreateActivity(_ body: GoaliathComposerScheduleInput) async throws {
+        let session = try await composerSession()
+        let path = body.sourceId == nil ? "v1/timeline" : "v1/suggestions/schedule"
+        let response: LiveCreatedActivity = try await session.api.request(path, method: "POST", body: body)
+        try checkComposerSession(session.epoch, session.viewer)
+        let item = response.activity.activity
+        if !schedule.contains(where: { $0.id == item.id }) { schedule.append(item) }
+        reconcileComposer(session.epoch)
+    }
+    func composerBookSpotter(_ body: SpotterBookRequest, key: String) async throws -> SpotterBookResponse {
+        let session = try await composerSession()
+        let response: SpotterBookResponse = try await session.api.request("v1/spotter/book", method: "POST", body: body, idempotencyKey: key)
+        try checkComposerSession(session.epoch, session.viewer)
+        let item = response.activity.activity
+        if !schedule.contains(where: { $0.id == item.id }) { schedule.append(item) }
+        reconcileComposer(session.epoch)
+        return response
+    }
+    func composerSendGift(_ body: GoaliathComposerGiftInput, key: String) async throws -> LiveGiftResult {
+        let session = try await composerSession()
+        let result: LiveGiftResult = try await session.api.request("v1/tokens/gifts", method: "POST", body: body, idempotencyKey: key)
+        try checkComposerSession(session.epoch, session.viewer)
+        // Refresh balance without predicting debits or credits from local state.
+        reconcileComposer(session.epoch)
+        return result
+    }
+
     func refreshSchedule() async throws { try await synchronize() }
     func setActivityStatus(_ item: GoaliathScheduleActivity, to status: TimelineScheduleStatus) async throws {
         try requireLiveData()
@@ -276,7 +397,7 @@ final class GoaliathLiveStore: ObservableObject {
         case .activity, .meal, .workout, .task:
             var body = CreateLiveSchedule(kind: draft.kind.rawValue, title: title,
                 details: draft.description, startsAt: draft.startsAt,
-                endsAt: draft.expiresAt, scope: visibility, areaName: draft.visibilityArea)
+                endsAt: draft.expiresAt, scope: visibility, areaName: draft.visibilityArea, location: draft.location)
             body.image_urls = media.image_urls; body.video_urls = media.video_urls; body.gif_urls = media.gif_urls
             let _: LiveCreatedActivity = try await api.request("v1/timeline", method: "POST", body: body)
             try await refreshSchedule()
@@ -495,6 +616,7 @@ private struct CreateLiveSchedule: Encodable {
     let endsAt: Date?
     let scope: String
     let areaName: String?
+    var location: String? = nil
     var image_urls: [String] = []
     var video_urls: [String] = []
     var gif_urls: [String] = []
@@ -609,4 +731,15 @@ private struct LiveSuggestionResponsesEnvelope: Decodable {
 }
 private struct LiveSuggestionResponseEnvelope: Decodable {
     let response: GoaliathSuggestionResponse
+}
+
+private struct PickerGoalInput: Encodable {
+    let title: String
+    let category: String
+    let isPublic: Bool
+    let description = ""
+    let targetValue = 1
+    let currentValue = 0
+    let unit = "goal"
+    let preventDuplicate = true
 }

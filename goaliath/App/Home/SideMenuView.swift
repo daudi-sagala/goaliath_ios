@@ -15,6 +15,7 @@ struct SideMenuView: View {
     let accent: Color
     let onSelect: (GoaliathMenuDestination) -> Void
     var onSignOut: (() -> Void)? = nil
+    var onOpenGoals: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -28,6 +29,9 @@ struct SideMenuView: View {
                 .padding(.bottom, 18)
 
             menuButton("My Profile", icon: "person.crop.circle", destination: .profile)
+            if let onOpenGoals {
+                menuRow("Goals & Resolutions", icon: "target", action: onOpenGoals)
+            }
             menuButton("My Chats", icon: "bubble.left.and.bubble.right", destination: .chats)
             menuButton("My Contributions", icon: "square.stack.3d.up", destination: .contributions)
             menuButton("Chat with Support", icon: "questionmark.bubble", destination: .support)
@@ -67,9 +71,11 @@ struct SideMenuView: View {
         icon: String,
         destination: GoaliathMenuDestination
     ) -> some View {
-        Button {
-            onSelect(destination)
-        } label: {
+        menuRow(title, icon: icon) { onSelect(destination) }
+    }
+
+    private func menuRow(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack(spacing: 14) {
                 Image(systemName: icon)
                     .font(.system(size: 21, weight: .medium))

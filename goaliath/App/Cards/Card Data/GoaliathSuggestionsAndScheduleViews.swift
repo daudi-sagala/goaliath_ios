@@ -18,7 +18,7 @@ struct GoaliathSuggestedMealCardView: View {
                 Text(meal.title)
                     .font(.system(size: 25, weight: .bold, design: .rounded))
                     .foregroundStyle(GoaliathCardLook.ink)
-                if isOwner && !cardDescription.isEmpty {
+                if !cardDescription.isEmpty {
                     Text(cardDescription).font(.subheadline)
                         .foregroundStyle(GoaliathCardLook.ink)
                 }
@@ -226,7 +226,7 @@ struct GoaliathSuggestedTaskCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             GoaliathCardSurface {
-                GoaliathCardTitle(title: "Task Suggestion", symbol: "checklist",
+                GoaliathCardTitle(title: task.suggestionCategory == "other" ? "General Suggestion" : "Task Suggestion", symbol: "checklist",
                                   tint: GoaliathCardLook.blue)
                 Text(task.title)
                     .font(.system(size: 25, weight: .bold, design: .rounded))
@@ -246,6 +246,9 @@ struct GoaliathSuggestedTaskCardView: View {
                         gif_urls: task.gif_urls ?? []))
                 } else if let image = task.taskImageUrls.first, !image.isEmpty {
                     GoaliathCardPhoto(imageURL: image, height: 205)
+                }
+                if let minutes = task.estimatedDurationMinutes {
+                    GoaliathCardFieldRow(label: "Estimated time", value: "\(minutes) minutes", symbol: "clock")
                 }
                 GoaliathCardFieldRow(label: "Suggested by", value: task.createdBy,
                                       symbol: "person")
