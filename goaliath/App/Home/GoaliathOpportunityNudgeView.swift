@@ -36,7 +36,7 @@ private struct OpportunityGoalInput: Encodable {
     let targetValue: Int = 1
     let currentValue: Int = 0
     let unit: String = "goal"
-    let isPublic: Bool = false
+    let isPublic: Bool
 }
 private struct OpportunityPostInput: Encodable {
     let type: String
@@ -54,6 +54,8 @@ private struct OpportunitySuggestionInput: Encodable {
     let durationMinutes: Int
     let steps: [String]
     let sourcePostId: String
+    let scope: String
+    let areaName: String?
 }
 private struct OpportunityActionInput: Encodable { let id: String; let state: String }
 struct GoaliathOpportunityNudgesResponse: Decodable { let nudges: [GoaliathOpportunityNudge] }
@@ -61,10 +63,10 @@ private struct OpportunitySuggestionResult: Decodable { let contentId: String; l
 private struct OpportunityActionResult: Decodable { let saved: Bool }
 
 extension GoaliathLiveStore {
-    func createNudgeGoal(title: String, description: String, category: String) async throws -> UserGoal {
+    func createNudgeGoal(title: String, description: String, category: String, isPublic: Bool) async throws -> UserGoal {
         guard !isPreviewMode else { throw GoaliathAPIError(status: 400, message: "Not available in preview mode") }
         let result: LiveGoalResult = try await api.request("v1/goals", method: "POST",
-            body: OpportunityGoalInput(title: title, description: description, category: category))
+            body: OpportunityGoalInput(title: title, description: description, category: category, isPublic: isPublic))
         try await refreshProfile()
         return result.goal
     }
@@ -80,11 +82,11 @@ extension GoaliathLiveStore {
     }
 
     func publishNudgeSuggestion(kind: String, title: String, description: String,
-                                durationMinutes: Int, steps: [String], sourcePostId: String) async throws {
+                                durationMinutes: Int, steps: [String], sourcePostId: String, scope: String, areaName: String?) async throws {
         guard !isPreviewMode else { throw GoaliathAPIError(status: 400, message: "Not available in preview mode") }
         let _: OpportunitySuggestionResult = try await api.request("v1/nudges/suggestions", method: "POST",
             body: OpportunitySuggestionInput(kind: kind, title: title, description: description,
-                durationMinutes: durationMinutes, steps: steps, sourcePostId: sourcePostId))
+                durationMinutes: durationMinutes, steps: steps, sourcePostId: sourcePostId, scope: scope, areaName: areaName))
         try await refreshFeed()
     }
 
@@ -174,7 +176,17 @@ private struct GoaliathNudgeFlow: View {
     @State private var need = "Introductions or connections"
     @State private var postTitle = ""
     @State private var postBody = ""
-    @State private var audience = "myNetwork"
+    @State private var audience: TimelineVisibilityScope = .everyone
+    @State private var area = ""
+    @State private var goalAudience: TimelineVisibilityScope = .everyone
+    @State private var draftViewer: String?
+    @State private var initialized = false
+    @State private var reviewAudience = false
+    @State private var audienceConfirmed = false
+    private var linkedAudience: TimelineVisibilityScope? { nudge.scope.flatMap(TimelineVisibilityScope.fromAPI) }
+    private var needsReview: Bool { nudge.kind != "gift" && !(nudge.kind == "goalRequest" && stage == 1) }
+    private var reviewingGoal: Bool { nudge.kind == "goalRequest" && stage == 0 }
+    private var reviewingLinkedContent: Bool { nudge.kind == "tip" || nudge.kind == "suggestion" }
     @State private var suggestionKind = "task"
     @State private var suggestionMinutes = "15"
     @State private var suggestionSteps = ""
@@ -209,7 +221,10 @@ private struct GoaliathNudgeFlow: View {
             else if nudge.kind == "suggestion" { suggestionStep }
             else if nudge.kind == "gift" { giftStep }
             Section {
-                Button(saving ? "Saving..." : primaryLabel) { _Concurrency.Task { await advance() } }
+                Button(saving ? "Saving..." : primaryLabel) {
+                    if needsReview { audienceConfirmed = false; reviewAudience = true }
+                    else { _Concurrency.Task { await advance() } }
+                }
                     .disabled(saving || !canAdvance)
                     .frame(maxWidth: .infinity)
                     .fontWeight(.semibold)
@@ -221,6 +236,7 @@ private struct GoaliathNudgeFlow: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         .onAppear {
+            guard !initialized else { return }; initialized = true; draftViewer = live.profile?.userId
             if nudge.kind == "goalRequest" {
                 goalId = nudge.goalId
                 goalTitle = nudge.goalTitle ?? ""
@@ -229,8 +245,18 @@ private struct GoaliathNudgeFlow: View {
                 need = goalNeeds[0]
             } else {
                 postTitle = ""
-                audience = nudge.scope ?? "myNetwork"
+                if let linkedAudience { audience = linkedAudience; area = nudge.areaName ?? "" }
             }
+        }
+        .sheet(isPresented: $reviewAudience, onDismiss: {
+            if audienceConfirmed { audienceConfirmed = false; _Concurrency.Task { await advance() } }
+        }) {
+            GoaliathAudienceReview(scope: reviewingGoal ? $goalAudience : $audience, area: $area,
+                choices: reviewingGoal ? [.everyone, .privateOnly] : (reviewingLinkedContent ? [linkedAudience].compactMap { $0 }.filter { $0 != .privateOnly } : TimelineVisibilityScope.creationOptions(allowsPrivate: false)),
+                extraNotice: reviewingLinkedContent ? "This contribution is linked to an existing request. Its audience cannot be widened or changed independently." : nil,
+                inheritsAudience: reviewingLinkedContent,
+                onConfirm: { audienceConfirmed = true; reviewAudience = false },
+                onCancel: { audienceConfirmed = false; reviewAudience = false })
         }
         .alert("Unable to continue", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
             Button("OK", role: .cancel) { errorText = nil }
@@ -247,7 +273,11 @@ private struct GoaliathNudgeFlow: View {
                 Picker("Goal category", selection: $goalCategory) {
                     ForEach(categories, id: \.self) { Text($0.capitalized).tag($0) }
                 }
-                Text("Your goal starts private. You'll choose who sees the request later.")
+                Picker("Goal visibility", selection: $goalAudience) {
+                    Text("Everyone").tag(TimelineVisibilityScope.everyone)
+                    Text("Private").tag(TimelineVisibilityScope.privateOnly)
+                }
+                Text("Confirm who can see your goal before saving. The request has its own separate audience.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -270,11 +300,10 @@ private struct GoaliathNudgeFlow: View {
                 TextField("Request title", text: $postTitle, axis: .vertical).lineLimit(2...4)
                 TextField("What specifically would help you?", text: $postBody, axis: .vertical).lineLimit(4...9)
                 Picker("Who can see this request?", selection: $audience) {
-                    Text("My network").tag("myNetwork")
-                    Text("Everyone").tag("everyone")
-                    Text("Only me").tag("private")
+                    ForEach(TimelineVisibilityScope.creationOptions(allowsPrivate: false)) { Text($0.title).tag($0) }
                 }
-                Text("Nothing is posted until you tap Publish request.")
+                if audience.requiresArea { TextField(audience == .city ? "Your profile city" : "Your profile area", text: $area) }
+                Text("Nothing is posted until you confirm the audience.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -330,12 +359,14 @@ private struct GoaliathNudgeFlow: View {
         }
     }
     private var canAdvance: Bool {
+        guard draftViewer != nil, draftViewer == live.profile?.userId, !live.isPreviewMode else { return false }
         if nudge.kind == "goalRequest" {
             if stage == 0 { return goalTitle.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 }
             if stage == 1 { return true }
         }
         if nudge.kind == "gift" { return nudge.recipientId != nil && giftCount <= (live.profile?.tokens.balance ?? 0) && !giftMessage.trimmingCharacters(in: .whitespaces).isEmpty }
         let good = postTitle.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 && postBody.trimmingCharacters(in: .whitespacesAndNewlines).count >= 8
+        if reviewingLinkedContent && (linkedAudience == nil || linkedAudience == .privateOnly) { return false }
         if nudge.kind == "suggestion" { return good && !suggestionSteps.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (1...240).contains(Int(suggestionMinutes) ?? 0) }
         return good
     }
@@ -350,12 +381,13 @@ private struct GoaliathNudgeFlow: View {
         return "Confirm & send tokens"
     }
     @MainActor private func advance() async {
+        guard !saving, canAdvance else { return }
         saving = true
         defer { saving = false }
         do {
             if nudge.kind == "goalRequest" {
                 if stage == 0 {
-                    let goal = try await live.createNudgeGoal(title: goalTitle, description: goalDescription, category: goalCategory)
+                    let goal = try await live.createNudgeGoal(title: goalTitle, description: goalDescription, category: goalCategory, isPublic: goalAudience == .everyone)
                     goalId = goal.id
                     need = goalNeeds[0]
                     stage = 1
@@ -368,10 +400,10 @@ private struct GoaliathNudgeFlow: View {
                     return
                 }
                 try await live.publishNudgePost(type: "request", subject: postTitle, body: postBody,
-                                               scope: audience, goalId: goalId)
+                                               scope: GoaliathLiveStore.scope(audience), goalId: goalId, areaName: audience.requiresArea ? area.trimmingCharacters(in: .whitespacesAndNewlines) : nil)
             } else if nudge.kind == "tip" {
                 try await live.publishNudgePost(type: "tip", subject: postTitle, body: postBody,
-                                               scope: nudge.scope ?? "myNetwork",
+                                               scope: GoaliathLiveStore.scope(audience),
                                                sourcePostId: nudge.sourcePostId, areaName: nudge.areaName)
             } else if nudge.kind == "suggestion" {
                 guard let source = nudge.sourcePostId else { return }
@@ -379,7 +411,7 @@ private struct GoaliathNudgeFlow: View {
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                 try await live.publishNudgeSuggestion(kind: suggestionKind, title: postTitle,
                     description: postBody, durationMinutes: Int(suggestionMinutes) ?? 15,
-                    steps: steps, sourcePostId: source)
+                    steps: steps, sourcePostId: source, scope: GoaliathLiveStore.scope(audience), areaName: nudge.areaName)
             } else if nudge.kind == "gift" {
                 guard let recipient = nudge.recipientId else { return }
                 try await live.sendGift(to: recipient, count: giftCount, note: giftMessage)

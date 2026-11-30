@@ -313,7 +313,7 @@ struct GoaliathScheduledActivityCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             GoaliathCardSurface {
-                GoaliathCardTitle(title: "My Schedule", symbol: "calendar",
+                GoaliathCardTitle(title: contentId != nil && !isOwner ? "Shared Activity" : "My Schedule", symbol: "calendar",
                                   tint: GoaliathCardLook.blue)
                 Text(activity.title)
                     .font(.system(size: 25, weight: .bold, design: .rounded))
@@ -322,7 +322,9 @@ struct GoaliathScheduledActivityCardView: View {
                     Text(activity.description).font(.subheadline)
                         .foregroundStyle(GoaliathCardLook.ink)
                 }
-                if !activity.mainImageUrl.isEmpty {
+                if !(activity.image_urls ?? []).isEmpty || !(activity.video_urls ?? []).isEmpty {
+                    GoaliathActivityAttachments(media: .init(image_urls: activity.image_urls ?? [], video_urls: activity.video_urls ?? []))
+                } else if !activity.mainImageUrl.isEmpty {
                     GoaliathCardPhoto(imageURL: activity.mainImageUrl, height: 205)
                 }
                 GoaliathCardFieldRow(label: "Date",
@@ -396,7 +398,7 @@ struct GoaliathScheduledActivityCardView: View {
                     Text("Schedule status can be updated from your own schedule.")
                         .font(.caption).foregroundStyle(GoaliathCardLook.muted)
                     } else {
-                        Text("This shared activity can be edited by its creator. Schedule status controls are available only on activities in your own schedule.")
+                        Text("This activity was shared by its creator. Only the creator can change their schedule.")
                             .font(.caption).foregroundStyle(GoaliathCardLook.muted)
                     }
                 }

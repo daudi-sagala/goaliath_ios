@@ -1,11 +1,19 @@
 import SwiftUI
+import PhotosUI
+import UniformTypeIdentifiers
 
 struct GoaliathChatThreadView: View {
     @ObservedObject var store: GoaliathChatStore
     let conversationId: String
     @State private var messageDraft = ""
-    @State private var mediaLinks = GoaliathMediaLinks()
-    @State private var showingMediaLinks = false
+    @StateObject private var attachments = GoaliathComposerMediaStore()
+    @State private var showingAttachments = false
+    @State private var showingFiles = false
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var busy = false
+    @State private var importing = false
+    @State private var problem: String?
+    @State private var draftViewer: String?
     @FocusState private var isTyping: Bool
 
     private var thread: GoaliathChatConversation? { store.conversation(conversationId) }
@@ -48,19 +56,59 @@ struct GoaliathChatThreadView: View {
         .background(GoaliathMenuStyle.background.ignoresSafeArea())
         .navigationTitle(thread?.isSupport == true ? "Support" : "Conversation")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $showingMediaLinks) {
-            NavigationStack { Form {
-                Section("Media links") {
-                    TextField("Image HTTPS URLs, comma-separated", text: Binding(get: { mediaLinks.image_urls.joined(separator: ",") }, set: { mediaLinks.image_urls = Self.urls($0) }))
-                    TextField("Video HTTPS URLs, comma-separated", text: Binding(get: { mediaLinks.video_urls.joined(separator: ",") }, set: { mediaLinks.video_urls = Self.urls($0) }))
-                    TextField("GIF HTTPS URLs, comma-separated", text: Binding(get: { mediaLinks.gif_urls.joined(separator: ",") }, set: { mediaLinks.gif_urls = Self.urls($0) }))
-                }
-                Section { Text("Only attach hosted URLs you intend to share. Chat media URLs may be accessible to others if forwarded.").font(.caption) }
-            }.navigationTitle("Attachments").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingMediaLinks=false } } } }
+        .task(id: store.currentUserId) {
+            if draftViewer != store.currentUserId {
+                draftViewer = store.currentUserId
+                messageDraft = ""; attachments.removeAll(); problem = nil
+            }
         }
-    }
-    private static func urls(_ input: String) -> [String] {
-        input.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        .sheet(isPresented: $showingAttachments) {
+            NavigationStack {
+                Form {
+                    Section {
+                        PhotosPicker(selection: $photos, maxSelectionCount: max(1, attachments.remaining), matching: .any(of: [.images, .videos])) {
+                            Label("Choose photos or videos", systemImage: "photo.on.rectangle")
+                        }.disabled(attachments.remaining == 0 || importing || busy)
+                        Button { showingFiles = true } label: { Label("Browse files", systemImage: "folder") }
+                            .disabled(attachments.remaining == 0 || importing || busy)
+                        ForEach(attachments.items) { item in
+                            GoaliathComposerAttachmentRow(item: item, remove: { attachments.remove(item.id) })
+                        }
+                    } footer: { Text("Files are staged on your device and uploaded to private Storage only when you send. Conversation participants receive temporary access links. Up to 12 files, 16 MB each.") }
+                    if importing { ProgressView("Preparing attachments…") }
+                    if let problem { Text(problem).foregroundStyle(.red) }
+                }
+                .navigationTitle("Private attachments")
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingAttachments = false }.disabled(importing) } }
+                .fileImporter(isPresented: $showingFiles, allowedContentTypes: [.image, .movie], allowsMultipleSelection: true) { result in
+                    do {
+                        guard draftViewer == store.currentUserId else { return }
+                        for url in try result.get() {
+                            let accessed = url.startAccessingSecurityScopedResource()
+                            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                            try attachments.add(url)
+                        }
+                    } catch { problem = error.localizedDescription }
+                }
+                .onChange(of: photos) { selected in
+                    guard !selected.isEmpty, !importing else { return }
+                    let viewer = draftViewer
+                    importing = true
+                    _Concurrency.Task { @MainActor in
+                        defer { importing = false; photos = [] }
+                        for item in selected {
+                            do {
+                                if let file = try await item.loadTransferable(type: GoaliathComposerImportedFile.self) {
+                                    defer { try? FileManager.default.removeItem(at: file.url) }
+                                    guard draftViewer == viewer, store.currentUserId == viewer else { throw CancellationError() }
+                                    try attachments.add(file.url)
+                                }
+                            } catch { problem = error.localizedDescription }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private func header(_ thread: GoaliathChatConversation) -> some View {
@@ -89,16 +137,10 @@ struct GoaliathChatThreadView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 ForEach(message.image_urls ?? [], id: \.self) { link in
-                    if let url = URL(string: link), url.scheme == "https" {
-                        AsyncImage(url: url) { image in image.resizable().scaledToFit() } placeholder: { ProgressView() }
-                            .frame(maxWidth: 230, maxHeight: 170)
-                    }
-                }
-                ForEach(message.gif_urls ?? [], id: \.self) { link in
-                    if let url = URL(string: link), url.scheme == "https" { Link("Open GIF", destination: url) }
+                    GoaliathAttachmentPreview(source: link, video: false)
                 }
                 ForEach(message.video_urls ?? [], id: \.self) { link in
-                    if let url = URL(string: link), url.scheme == "https" { Link("Watch video", destination: url) }
+                    GoaliathAttachmentPreview(source: link, video: true)
                 }
                 Text(message.sentAt.formatted(.dateTime.hour().minute()))
                     .font(.caption2)
@@ -114,34 +156,47 @@ struct GoaliathChatThreadView: View {
     }
 
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            Button { showingMediaLinks = true } label: { Image(systemName: "paperclip").font(.title3) }
-                .accessibilityLabel("Add image, video or GIF links")
-            TextField("Write a message…", text: $messageDraft, axis: .vertical)
-                .lineLimit(1...4)
-                .focused($isTyping)
-                .padding(.horizontal, 14).padding(.vertical, 11)
-                .background(.white, in: RoundedRectangle(cornerRadius: 18))
-                .submitLabel(.send)
-                .onSubmit(send)
-            Button(action: send) {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 42, height: 42)
-                    .background(GoaliathMenuStyle.green, in: Circle())
+        VStack(alignment: .leading, spacing: 5) {
+            if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
+            if busy { ProgressView("Sending…").font(.caption) }
+            HStack(alignment: .bottom, spacing: 10) {
+                Button { showingAttachments = true } label: {
+                    Label(attachments.hasFiles ? "\(attachments.items.count)" : "", systemImage: "paperclip").font(.title3)
+                }.accessibilityLabel("Add private photos or videos").disabled(busy || importing || store.isUsingSampleConversations)
+                TextField("Write a message…", text: $messageDraft, axis: .vertical)
+                    .lineLimit(1...4).focused($isTyping)
+                    .padding(.horizontal, 14).padding(.vertical, 11)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 18))
+                    .submitLabel(.send).onSubmit(send).disabled(busy)
+                Button(action: send) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 42, height: 42).background(GoaliathMenuStyle.green, in: Circle())
+                }.disabled(!canSend).opacity(canSend ? 1 : 0.5).accessibilityLabel("Send message")
             }
-            .disabled(messageDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && mediaLinks.total == 0)
-            .opacity(messageDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && mediaLinks.total == 0 ? 0.5 : 1)
-            .accessibilityLabel("Send message")
-        }
-        .padding(12)
-        .background(.regularMaterial)
+        }.padding(12).background(.regularMaterial)
     }
-
+    private var canSend: Bool {
+        !busy && !importing && !store.isUsingSampleConversations && draftViewer == store.currentUserId &&
+        (!messageDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachments.hasFiles)
+    }
     private func send() {
-        guard mediaLinks.total <= 12, (mediaLinks.image_urls+mediaLinks.video_urls+mediaLinks.gif_urls).allSatisfy({URL(string: $0)?.scheme == "https"}) else { return }
-        store.send(messageDraft, in: conversationId, media: mediaLinks)
-        messageDraft = ""; mediaLinks = GoaliathMediaLinks()
+        guard canSend, let viewer = draftViewer else { return }
+        busy = true; problem = nil
+        let body = messageDraft
+        _Concurrency.Task { @MainActor in
+            defer { busy = false }
+            do {
+                attachments.prepareUploads(privateStorage: true)
+                for item in attachments.items where item.uploadedURL == nil {
+                    let uploaded = try await store.uploadAttachment(item.fileURL, expectedViewer: viewer)
+                    guard draftViewer == viewer else { throw CancellationError() }
+                    try attachments.recordUpload(item.id, url: uploaded.url, kind: uploaded.kind, privateStorage: true)
+                }
+                let media = try attachments.uploadedLinks()
+                try await store.sendConfirmed(body, in: conversationId, media: media, expectedViewer: viewer)
+                if draftViewer == viewer { messageDraft = ""; attachments.removeAll() }
+            } catch { if draftViewer == viewer { problem = error.localizedDescription } }
+        }
     }
 }

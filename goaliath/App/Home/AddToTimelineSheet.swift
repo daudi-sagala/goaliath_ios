@@ -91,8 +91,8 @@ enum TimelineVisibilityScope: String, CaseIterable, Codable, Sendable, Identifia
         switch self {
         case .privateOnly: return "Only you"
         case .connections: return "Your connections"
-        case .localArea: return "One neighborhood or area"
-        case .city: return "Members in a city"
+        case .localArea: return "Members in your profile neighborhood or area"
+        case .city: return "Members in your profile city"
         case .everyone: return "All Goaliath members"
         }
     }
@@ -109,6 +109,18 @@ enum TimelineVisibilityScope: String, CaseIterable, Codable, Sendable, Identifia
 
     var requiresArea: Bool { self == .localArea || self == .city }
 
+    static func creationOptions(allowsPrivate: Bool) -> [Self] {
+        [.everyone, .city, .localArea, .connections] + (allowsPrivate ? [.privateOnly] : [])
+    }
+
+    static func fromAPI(_ value: String) -> Self? {
+        switch value {
+        case "myNetwork": return .connections
+        case "localArea": return .localArea
+        default: return Self(rawValue: value)
+        }
+    }
+
     func audienceDescription(area: String?) -> String {
         let trimmed = area?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         switch self {
@@ -116,12 +128,12 @@ enum TimelineVisibilityScope: String, CaseIterable, Codable, Sendable, Identifia
         case .connections: return "Visible to your Goaliath connections once published."
         case .localArea:
             return trimmed.isEmpty
-                ? "Visible to members in your selected local area once published."
-                : "Visible to Goaliath members around \(trimmed) once published."
+                ? "Visible to members in your profile city and local area."
+                : "Visible to members in your profile city and local area (\(trimmed))."
         case .city:
             return trimmed.isEmpty
-                ? "Visible to members in your selected city once published."
-                : "Visible to Goaliath members in \(trimmed) once published."
+                ? "Visible to members in your profile city."
+                : "Visible to members in your profile city if it matches \(trimmed)."
         case .everyone: return "Visible to all Goaliath members once published."
         }
     }
@@ -560,6 +572,69 @@ enum GoaliathTimelineOption: String, CaseIterable, Identifiable {
         case .request, .activity: return 25
         case .tip, .tokens: return 17
         case .suggestion, .goal: return 30
+        }
+    }
+}
+
+
+/// Explicit final review before uploading or publishing. Choices are supplied by
+/// the creation flow, so a post/suggestion never offers a private audience.
+struct GoaliathAudienceReview: View {
+    @Binding var scope: TimelineVisibilityScope
+    @Binding var area: String
+    let choices: [TimelineVisibilityScope]
+    var hasAttachments: Bool = false
+    var previouslyPublicAttachments: Bool = false
+    var extraNotice: String? = nil
+    var inheritsAudience: Bool = false
+    let onConfirm: () -> Void
+    let onCancel: () -> Void
+
+    private var valid: Bool {
+        choices.contains(scope) && (!scope.requiresArea || inheritsAudience || (1...160).contains(area.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count))
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Who can see this?") {
+                    ForEach(choices) { choice in
+                        Button {
+                            scope = choice
+                        } label: {
+                            HStack {
+                                Image(systemName: choice.icon)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(choice.title).font(.headline)
+                                    Text(choice.subtitle).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if scope == choice { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(hex: "526FA5")) }
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityAddTraits(scope == choice ? .isSelected : [])
+                    }
+                    if scope.requiresArea && !inheritsAudience {
+                        TextField(scope == .city ? "Your profile city" : "Your profile area", text: $area)
+                    }
+                    Text(scope.audienceDescription(area: area)).font(.footnote).foregroundStyle(.secondary)
+                }
+                if let extraNotice, scope != .privateOnly { Section { Text(extraNotice).font(.footnote) } }
+                if hasAttachments {
+                    Section {
+                        Text(scope == .privateOnly ? "Attachments use private storage. Only authorized viewers can obtain temporary access links." : "Your content stays limited to the selected audience in Goaliath. Attachments use public storage: anyone with a file link can open it, including outside Goaliath.")
+                            .font(.footnote).foregroundStyle(.orange)
+                        if scope == .privateOnly && previouslyPublicAttachments {
+                            Text("Files previously uploaded publicly may remain accessible through old links. This save will use new private uploads.").font(.footnote).foregroundStyle(.orange)
+                        }
+                    }
+                }
+                Section {
+                    Button("Confirm · \(scope.title)", action: onConfirm)
+                        .buttonStyle(.borderedProminent).tint(Color(hex: "526FA5")).disabled(!valid)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .navigationTitle("Confirm visibility").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Back", action: onCancel) } }
         }
     }
 }

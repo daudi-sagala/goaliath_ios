@@ -37,6 +37,7 @@ struct GoaliathPinnedActivityDetailView: View {
                     if !activity.details.isEmpty {
                         Text(activity.details).foregroundStyle(navy.opacity(0.78))
                     }
+                    if activity.attachments.total > 0 { GoaliathActivityAttachments(media: activity.attachments) }
                     Label(activity.startsAt.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
                     if let endsAt = activity.endsAt {
                         Label("Ends \(endsAt.formatted(date: .omitted, time: .shortened))", systemImage: "clock")
@@ -113,7 +114,7 @@ struct GoaliathPinnedActivityDetailView: View {
         }
         .sheet(isPresented: $showEdit) {
             GoaliathOwnerActivityEditSheet(title: activity.title, details: activity.details,
-                startsAt: activity.startsAt, endsAt: activity.endsAt, location: activity.location ?? "") {
+                startsAt: activity.startsAt, endsAt: activity.endsAt, location: activity.location ?? "", sharingNotice: activity.memberShared) {
                 title, details, startsAt, endsAt, location in
                 onEditActivity?(title, details, startsAt, endsAt, location)
             }

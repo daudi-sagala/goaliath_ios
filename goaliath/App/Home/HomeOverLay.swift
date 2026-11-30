@@ -94,6 +94,8 @@ struct HomeOverLay: View {
                         startsAt: starts, endsAt: ends, location: location) }
                     catch { live.errorMessage = error.localizedDescription }
                 }
+            }, onStopSharing: { activity in
+                try await live.stopSharingActivity(id: activity.id)
             })
         }
     }

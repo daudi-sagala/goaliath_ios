@@ -16,6 +16,9 @@ struct GoaliathScheduleActivity: Identifiable {
     let actualStartedAt: Date?
     let location: String?
     let localDraftID: UUID?
+    let memberShared: Bool
+    let audience: TimelineVisibilityScope?
+    let attachments: GoaliathMediaLinks
 
     init(
         id: String,
@@ -27,7 +30,10 @@ struct GoaliathScheduleActivity: Identifiable {
         status: TimelineScheduleStatus,
         actualStartedAt: Date? = nil,
         location: String? = nil,
-        localDraftID: UUID? = nil
+        localDraftID: UUID? = nil,
+        memberShared: Bool = false,
+        audience: TimelineVisibilityScope? = nil,
+        attachments: GoaliathMediaLinks = .init()
     ) {
         self.id = id
         self.title = title
@@ -39,6 +45,9 @@ struct GoaliathScheduleActivity: Identifiable {
         self.actualStartedAt = actualStartedAt
         self.location = location
         self.localDraftID = localDraftID
+        self.memberShared = memberShared
+        self.audience = audience
+        self.attachments = attachments
     }
 
     init?(localDraft: TimelineCreationDraft) {
@@ -100,6 +109,9 @@ struct GoaliathSavedTimelineView: View {
     /// The parent is responsible for updating `activities` after it succeeds.
     var onSetStatus: ((GoaliathScheduleActivity, TimelineScheduleStatus) -> Void)? = nil
     var onEditActivity: ((GoaliathScheduleActivity, String, String, Date, Date?, String) -> Void)? = nil
+    var onStopSharing: ((GoaliathScheduleActivity) async throws -> Void)? = nil
+    @State private var sharingToStop: GoaliathScheduleActivity?
+    @State private var stoppingShare = false
     @State private var editingActivity: GoaliathScheduleActivity?
     @State private var spotterActivity: GoaliathScheduleActivity?
 
@@ -183,12 +195,24 @@ struct GoaliathSavedTimelineView: View {
                 }
             }
             .onAppear(perform: reloadLocalDrafts)
+            .confirmationDialog("Stop sharing this activity?", isPresented: Binding(get: { sharingToStop != nil }, set: { if !$0 { sharingToStop = nil } }), titleVisibility: .visible, presenting: sharingToStop) { activity in
+                Button("Make private", role: .destructive) {
+                    guard let onStopSharing, !stoppingShare else { return }
+                    stoppingShare = true
+                    _Concurrency.Task { @MainActor in
+                        defer { stoppingShare = false; sharingToStop = nil }
+                        do { try await onStopSharing(activity) }
+                        catch { loadError = error.localizedDescription }
+                    }
+                }
+                Button("Cancel", role: .cancel) { sharingToStop = nil }
+            } message: { _ in Text("The activity stays on your schedule. Publicly uploaded files can still be accessed through existing links.") }
             .fullScreenCover(item: $spotterActivity) { activity in
                 GoaliathSpotterSessionView(activity: activity)
             }
             .sheet(item: $editingActivity) { activity in
                 GoaliathOwnerActivityEditSheet(title: activity.title, details: activity.details,
-                    startsAt: activity.startsAt, endsAt: activity.endsAt, location: activity.location ?? "") {
+                    startsAt: activity.startsAt, endsAt: activity.endsAt, location: activity.location ?? "", sharingNotice: activity.memberShared) {
                     title, details, starts, ends, location in
                     if activities != nil {
                         onEditActivity?(activity, title, details, starts, ends, location)
@@ -400,6 +424,18 @@ struct GoaliathSavedTimelineView: View {
                         .foregroundStyle(muted)
                 }
 
+                if activity.attachments.total > 0 { GoaliathActivityAttachments(media: activity.attachments) }
+
+                if activity.memberShared {
+                    HStack {
+                        Label("Shared · \(activity.audience?.title ?? "Selected audience")", systemImage: "eye")
+                            .font(.caption).foregroundStyle(muted)
+                        Spacer()
+                        if onStopSharing != nil {
+                            Button("Stop sharing") { sharingToStop = activity }.font(.caption.weight(.semibold)).disabled(stoppingShare)
+                        }
+                    }
+                }
                 if activity.kind == .workout && activities != nil {
                     Button {
                         spotterActivity = activity

@@ -40,7 +40,9 @@ struct GoaliathTimelineDetailsView: View {
     @EnvironmentObject private var live: GoaliathLiveStore
     @State private var title = ""
     @State private var details = ""
-    @State private var scope: TimelineVisibilityScope = .privateOnly
+    @State private var scope: TimelineVisibilityScope = .everyone
+    @State private var reviewAudience = false
+    @State private var audienceConfirmed = false
     @State private var area = ""
     @State private var goalId = ""
     @State private var hasExpiry = false
@@ -80,7 +82,6 @@ struct GoaliathTimelineDetailsView: View {
     @State private var showMediaPhotos = false
     @State private var cameraMode: GoaliathComposerCameraMode?
     @State private var cameraSettingsAvailable = false
-    @State private var confirmPublicMedia = false
     @State private var mediaStatus: String?
     @State private var mediaError: String?
     @State private var draftViewer: String?
@@ -101,7 +102,7 @@ struct GoaliathTimelineDetailsView: View {
     // The audience is checked only at submission; selecting media never changes it.
     private var supportsOwnMedia: Bool { chosenCatalog == nil && spotter == nil }
     private var allowsUploads: Bool {
-        GoaliathComposerMediaPolicy.canUpload(supportsOwnMedia: supportsOwnMedia, everyone: scope == .everyone)
+        GoaliathComposerMediaPolicy.canUpload(supportsOwnMedia: supportsOwnMedia)
     }
     private var canStageMedia: Bool {
         GoaliathComposerMediaPolicy.canStage(supportsOwnMedia: supportsOwnMedia, uncertainSave: uncertainSave,
@@ -109,6 +110,11 @@ struct GoaliathTimelineDetailsView: View {
     }
     private var canPickMedia: Bool {
         GoaliathComposerMediaPolicy.canPick(canStage: canStageMedia, busy: busy, remaining: attachments.remaining)
+    }
+    private var isSocialContent: Bool { option == .request || option == .tip || option == .suggestion }
+    private var needsAudienceReview: Bool { isSocialContent || (option == .activity && supportsOwnMedia) }
+    private var allowedAudiences: [TimelineVisibilityScope] {
+        TimelineVisibilityScope.creationOptions(allowsPrivate: !isSocialContent)
     }
     private var audienceArea: String? { scope.requiresArea ? clean(area) : nil }
     private var giftInput: GoaliathComposerGiftInput? {
@@ -122,6 +128,7 @@ struct GoaliathTimelineDetailsView: View {
         if option == .activity, let offer = spotter {
             return startsAt > Date().addingTimeInterval(-60) && (!hasEnd || endsAt > startsAt) && (!offer.isScheduledClass || (offer.startsAt != nil && offer.endsAt != nil))
         }
+        guard !needsAudienceReview || allowedAudiences.contains(scope) else { return false }
         let bounds = option == .suggestion ? 3...160 : (option == .activity ? 2...240 : 3...240)
         guard bounds.contains(cleanTitle.utf16.count), cleanDetails.utf16.count <= 4000,
               !scope.requiresArea || (1...160).contains(clean(area).utf16.count), mediaValid else { return false }
@@ -186,11 +193,16 @@ struct GoaliathTimelineDetailsView: View {
 
     var body: some View {
         composerForm
-        .confirmationDialog("Share these attachments publicly?", isPresented: $confirmPublicMedia, titleVisibility: .visible) {
-            Button("Change audience to Everyone") { scope = .everyone }
-            Button("Keep current audience", role: .cancel) { }
-        } message: {
-            Text("This changes the audience of the entire item. Uploaded files can be opened by anyone with their URL, even outside Goaliath. Only continue if you intend to share them publicly.")
+        .sheet(isPresented: $reviewAudience, onDismiss: {
+            if audienceConfirmed {
+                audienceConfirmed = false
+                _Concurrency.Task { await submit() }
+            }
+        }) {
+            GoaliathAudienceReview(scope: $scope, area: $area, choices: allowedAudiences,
+                hasAttachments: attachments.hasFiles, previouslyPublicAttachments: attachments.items.contains { $0.uploadedPrivately == false }, extraNotice: option == .activity ? "Shared activities include their title, notes, scheduled time and location. Only share details you are comfortable disclosing." : nil,
+                onConfirm: { audienceConfirmed = true; reviewAudience = false },
+                onCancel: { audienceConfirmed = false; reviewAudience = false })
         }
         .fullScreenCover(item: $cameraMode) { mode in
             GoaliathComposerCamera(mode: mode, onCapture: handleCameraCapture, onCancel: { cameraMode = nil })
@@ -235,7 +247,7 @@ struct GoaliathTimelineDetailsView: View {
         .onChange(of: type) { _, _ in if option == .activity { resetActivityType() } }
         .onChange(of: source) { _, _ in
             if option == .activity {
-                if chosenCatalog != nil { title = ""; details = "" }
+                if chosenCatalog != nil { title = ""; details = ""; scope = .everyone }
                 chosenCatalog = nil; if spotter != nil { clearSpotter() }
             }
         }
@@ -359,9 +371,9 @@ struct GoaliathTimelineDetailsView: View {
     private var audienceSection: some View {
         Section("Who can see this?") {
             Picker("Audience", selection: $scope) {
-                ForEach(TimelineVisibilityScope.allCases) { item in Label(item.title, systemImage: item.icon).tag(item) }
+                ForEach(allowedAudiences) { item in Label(item.title, systemImage: item.icon).tag(item) }
             }
-            if scope.requiresArea { TextField(scope == .city ? "City name" : "Neighborhood or area", text: $area) }
+            if scope.requiresArea { TextField(scope == .city ? "Your profile city" : "Your profile area", text: $area) }
             Text(scope.audienceDescription(area: audienceArea)).font(.caption).foregroundStyle(muted)
         }.disabled(busy)
     }
@@ -371,7 +383,7 @@ struct GoaliathTimelineDetailsView: View {
                 Text("Spotter sessions use the trainer's media. Your own attachments are available for custom activities.")
                     .font(.caption).foregroundStyle(muted)
             } else if chosenCatalog != nil {
-                Text("Activities copied from suggestions are private. Private media storage is not configured.")
+                Text("Activities copied from suggestions retain the source media. To add your own attachments, create a custom activity.")
                     .font(.caption).foregroundStyle(muted)
             } else {
                 mediaSourceButton("Choose photos or videos", icon: "photo.on.rectangle.angled") {
@@ -400,8 +412,8 @@ struct GoaliathTimelineDetailsView: View {
                     Text("You can preview local attachments. Sign in to save and upload them.")
                         .font(.caption).foregroundStyle(muted)
                 }
-                if !allowsUploads {
-                    Label("You can select or capture files now. They stay on this device. Publishing attachments requires Everyone until private storage is available.", systemImage: "lock.shield")
+                if scope == .privateOnly {
+                    Label("Attachments will be uploaded to private storage when you save.", systemImage: "lock.shield")
                         .font(.caption).foregroundStyle(muted)
                 } else {
                     Label("Uploaded files are public, including outside Goaliath. Only attach media you want to share publicly.", systemImage: "globe")
@@ -412,16 +424,8 @@ struct GoaliathTimelineDetailsView: View {
                 GoaliathComposerAttachmentRow(item: item, remove: { attachments.remove(item.id); mediaError = nil })
             }
             if attachments.hasFiles && !allowsUploads {
-                if supportsOwnMedia {
-                    Text("To save with these attachments, explicitly change the audience to Everyone, or remove the attachments to keep the current audience.")
-                        .font(.footnote).foregroundStyle(.orange)
-                    Button { confirmPublicMedia = true } label: {
-                        Label("Review public sharing", systemImage: "globe")
-                    }.buttonStyle(.borderless)
-                } else {
-                    Text("Remove the attachments before saving this private booking or copied activity, or return to a custom activity.")
-                        .font(.footnote).foregroundStyle(.orange)
-                }
+                Text("Remove the attachments before saving this booking or copied activity, or return to a custom activity.")
+                    .font(.footnote).foregroundStyle(.orange)
             }
             if let mediaStatus { ProgressView(mediaStatus).font(.footnote) }
             if let mediaError { Label(mediaError, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.red) }
@@ -543,11 +547,13 @@ struct GoaliathTimelineDetailsView: View {
     @MainActor private func uploadAttachments(viewer: String) async throws -> GoaliathMediaLinks {
         guard attachments.hasFiles else { return .init() }
         guard allowsUploads else { throw GoaliathComposerMediaError.audience }
+        let privateStorage = scope == .privateOnly
+        attachments.prepareUploads(privateStorage: privateStorage)
         let pending = attachments.items.filter { $0.uploadedURL == nil }
         for (index, item) in pending.enumerated() {
             mediaStatus = "Uploading \(index + 1) of \(pending.count)…"
-            let response = try await live.composerUploadMedia(fileURL: item.fileURL, expectedViewer: viewer)
-            try attachments.recordUpload(item.id, url: response.url, kind: response.kind)
+            let response = try await live.composerUploadMedia(fileURL: item.fileURL, expectedViewer: viewer, scope: scope)
+            try attachments.recordUpload(item.id, url: response.url, kind: response.kind, privateStorage: privateStorage)
         }
         return try attachments.uploadedLinks()
     }
@@ -604,10 +610,10 @@ struct GoaliathTimelineDetailsView: View {
     }
     private var submitLabel: String {
         switch option {
-        case .request: return scope == .privateOnly ? "Save request privately" : "Publish request"
-        case .tip: return scope == .privateOnly ? "Save tip privately" : "Publish tip"
-        case .suggestion: return scope == .privateOnly ? "Save suggestion privately" : "Publish suggestion"
-        case .activity: return spotter == nil ? "Add to my schedule" : "Book workout"
+        case .request: return "Review & publish request"
+        case .tip: return "Review & publish tip"
+        case .suggestion: return "Review & publish suggestion"
+        case .activity: return spotter == nil ? (needsAudienceReview ? "Review & add activity" : "Add to my schedule") : "Book workout"
         case .tokens: return giftAttempt == nil ? "Review gift" : "Retry same gift"
         case .goal: return "Add goals"
         }
@@ -616,6 +622,7 @@ struct GoaliathTimelineDetailsView: View {
         Section {
             Button {
                 if option == .tokens && giftAttempt == nil { confirmGift = true }
+                else if needsAudienceReview { audienceConfirmed = false; reviewAudience = true }
                 else { _Concurrency.Task { await submit() } }
             } label: {
                 HStack { if busy { ProgressView().tint(.white) }; Text(busy ? (mediaStatus ?? "Saving…") : submitLabel).fontWeight(.bold) }
@@ -632,10 +639,10 @@ struct GoaliathTimelineDetailsView: View {
     private func clean(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
     private func lines(_ value: String) -> [String] { value.components(separatedBy: .newlines).map(clean).filter { !$0.isEmpty } }
     private func resetActivityType() {
-        clearSpotter(); chosenCatalog = nil; catalog = []; catalogSearch = ""; title = ""; details = ""; problem = nil
+        clearSpotter(); chosenCatalog = nil; catalog = []; catalogSearch = ""; title = ""; details = ""; problem = nil; scope = .everyone; area = ""
     }
     private func clearSpotter() {
-        if spotter != nil { title = ""; details = ""; location = "" }
+        if spotter != nil { title = ""; details = ""; location = ""; scope = .everyone; area = "" }
         spotter = nil; bookingKey = UUID().uuidString
     }
     private func selectSpotter(_ offer: SpotterOffering) {
@@ -706,7 +713,7 @@ struct GoaliathTimelineDetailsView: View {
                     success = response.booking.status == "pending_external" ? "Partner booking pending — confirm with the venue" : "Workout booked and added to your schedule"
                 } else {
                     try await live.composerCreateActivity(.init(kind: type.rawValue, sourceId: chosenCatalog?.id, title: cleanTitle, details: cleanDetails, startsAt: startsAt,
-                        endsAt: hasEnd ? endsAt : nil, location: clean(location), scope: visibility, areaName: audienceArea,
+                        endsAt: hasEnd ? endsAt : nil, location: clean(location), shareConfirmed: needsAudienceReview && scope != .privateOnly, scope: visibility, areaName: audienceArea,
                         image_urls: media.image_urls, video_urls: media.video_urls, gif_urls: media.gif_urls), expectedViewer: viewer)
                     success = "Activity added to your schedule"
                 }

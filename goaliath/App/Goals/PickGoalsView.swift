@@ -74,7 +74,9 @@ struct GoaliathGoalPickerContent: View {
     @State private var selectedIDs: Set<String> = []
     @State private var draft = ""
     @State private var customCategory: UserGoalCategory = .personal
-    @State private var sharePublicly = false
+    @State private var sharePublicly = true
+    @State private var confirmGoalVisibility = false
+    @State private var confirmationViewer: String?
     @State private var counts: [String: Int] = [:]
     @State private var countsUnavailable = false
     @State private var countsRequestID = UUID()
@@ -133,6 +135,15 @@ struct GoaliathGoalPickerContent: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .confirmationDialog("Who can see these goals?", isPresented: $confirmGoalVisibility, titleVisibility: .visible) {
+            Button(sharePublicly ? "Confirm Everyone (selected)" : "Share with Everyone") {
+                sharePublicly = true; _Concurrency.Task { await save() }
+            }
+            Button(!sharePublicly ? "Confirm Private (selected)" : "Keep Private") {
+                sharePublicly = false; _Concurrency.Task { await save() }
+            }
+            Button("Cancel", role: .cancel) { }
+        } message: { Text("Everyone is the default. You can keep goals private instead. This choice applies to every selected goal.") }
         .task(id: live.profile?.userId) {
             counts = [:]
             countsUnavailable = false
@@ -234,13 +245,14 @@ struct GoaliathGoalPickerContent: View {
             if selectionCount > 0 {
                 Toggle("Share selected goals publicly", isOn: $sharePublicly)
                     .font(.subheadline).tint(accent).disabled(saving)
-                Text("All selected goals are private by default. Public sharing applies to every goal in this selection.")
+                Text("Everyone is selected by default. You can keep goals private. The choice applies to every goal in this selection.")
                     .font(.caption).foregroundStyle(muted)
                 if duplicate { Text("Remove goals that are already active or repeated in your selection.").font(.caption).foregroundStyle(.red) }
                 if selectionCount > remaining { Text("Your available slots changed. Deselect a goal to continue.").font(.caption).foregroundStyle(.red) }
             }
             Button {
-                _Concurrency.Task { await save() }
+                confirmationViewer = live.profile?.userId
+                confirmGoalVisibility = true
             } label: {
                 HStack {
                     if saving { ProgressView().tint(.white) }
@@ -289,14 +301,14 @@ struct GoaliathGoalPickerContent: View {
     }
 
     @MainActor private func save() async {
-        guard canSave else { return }
+        guard canSave, let confirmationViewer, confirmationViewer == live.profile?.userId else { return }
         var input = chosen.map { GoaliathGoalSelection(title: $0.title, category: $0.category, isPublic: sharePublicly) }
         if hasCustom { input.append(.init(title: cleanedDraft, category: customCategory, isPublic: sharePublicly)) }
         saving = true; onSavingChanged?(true); errorText = nil; successText = nil
         defer { saving = false; onSavingChanged?(false) }
         do {
             let goals = try await live.addPickerGoals(input)
-            selectedIDs.removeAll(); draft = ""; sharePublicly = false
+            selectedIDs.removeAll(); draft = ""; sharePublicly = true
             successText = goals.count == 1 ? "Added \(goals[0].title)" : "Added \(goals.count) goals"
             if isCard { onFinished?() } else { await loadCounts() }
         } catch { errorText = error.localizedDescription }

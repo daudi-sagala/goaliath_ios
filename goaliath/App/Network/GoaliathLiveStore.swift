@@ -239,14 +239,22 @@ final class GoaliathLiveStore: ObservableObject {
         try checkComposerSession(session.epoch, session.viewer)
         return response.members
     }
-    /// Upload through the existing authenticated public-media API. The draft's
+    /// Upload through the authenticated audience-aware media API. The draft's
     /// member identity must still match before and after each file transfer.
-    func composerUploadMedia(fileURL: URL, expectedViewer: String) async throws -> (url: String, kind: String) {
+    func composerUploadMedia(fileURL: URL, expectedViewer: String, scope: TimelineVisibilityScope = .everyone) async throws -> (url: String, kind: String) {
         let session = try await composerSession()
         guard session.viewer == expectedViewer else { throw CancellationError() }
-        let result = try await session.api.uploadMedia(fileURL: fileURL)
+        let result = try await session.api.uploadMedia(fileURL: fileURL, scope: Self.scope(scope))
         try checkComposerSession(session.epoch, session.viewer)
         return result
+    }
+    /// Renew a private media URL against its actual record access, not possession of a URL.
+    func resolveMemberMedia(_ url: String, expectedViewer: String) async throws -> String {
+        let session = try await composerSession()
+        guard session.viewer == expectedViewer else { throw CancellationError() }
+        let response: GoaliathResolvedMedia = try await session.api.request("v1/media/resolve", method: "POST", body: ["url": url])
+        try checkComposerSession(session.epoch, session.viewer)
+        return response.url
     }
     func composerCreatePost(_ body: GoaliathComposerPostInput, expectedViewer: String? = nil) async throws {
         let session = try await composerSession()
@@ -368,17 +376,17 @@ final class GoaliathLiveStore: ObservableObject {
     /// Never turns a gift label into a token transfer: gifting needs a recipient/amount.
     func publish(_ draft: TimelineCreationDraft) async throws {
         try requireLiveData()
+        if [.request, .tip, .connection, .learning, .shopping, .place].contains(draft.kind), draft.visibilityScope == .privateOnly {
+            throw GoaliathAPIError(status: 400, message: "Posts require My Network, Local Area, City or Everyone. Review visibility before publishing.")
+        }
         var media = GoaliathMediaLinks(image_urls: draft.image_urls, video_urls: draft.video_urls, gif_urls: draft.gif_urls)
         if !draft.attachments.isEmpty {
             guard [.activity, .meal, .workout, .task, .request, .tip, .connection, .learning, .shopping, .place].contains(draft.kind) else {
                 throw GoaliathAPIError(status: 400, message: "Uploads are not supported for this item type")
             }
-            guard draft.visibilityScope == .everyone else {
-                throw GoaliathAPIError(status: 400, message: "Device uploads create public media URLs. Choose Everyone or use links with appropriate access restrictions.")
-            }
             for attachment in draft.attachments {
                 let file = try GoaliathTimelineStore.attachmentURL(attachment, draftID: draft.id)
-                let uploaded = try await api.uploadMedia(fileURL: file)
+                let uploaded = try await api.uploadMedia(fileURL: file, scope: Self.scope(draft.visibilityScope))
                 switch uploaded.kind {
                 case "image": media.image_urls.append(uploaded.url)
                 case "gif": media.gif_urls.append(uploaded.url)
@@ -468,6 +476,14 @@ final class GoaliathLiveStore: ObservableObject {
         let result: LiveConversationsEnvelope = try await api.request("v1/conversations")
         conversations = result.conversations
         try await refreshFeed()
+    }
+    func stopSharingActivity(id: String) async throws {
+        try requireLiveData()
+        let session = try await composerSession()
+        let response: LiveActivityEnvelope = try await session.api.request("v1/timeline/\(id)/visibility", method: "PATCH", body: ["scope": "private"])
+        try checkComposerSession(session.epoch, session.viewer)
+        if let index = schedule.firstIndex(where: { $0.id == id }) { schedule[index] = response.activity.activity }
+        reconcileComposer(session.epoch)
     }
     func editActivity(id: String, title: String, details: String, startsAt: Date, endsAt: Date?, location: String) async throws {
         try requireLiveData()

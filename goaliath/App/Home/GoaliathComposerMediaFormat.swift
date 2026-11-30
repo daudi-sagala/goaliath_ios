@@ -3,7 +3,7 @@ import Foundation
 /// Match the existing /v1/media/upload allowlist and its 16 MiB per-file limit.
 /// Inspect bytes, not just a filename supplied by a photo/file provider.
 nonisolated enum GoaliathComposerMediaFormat: String, Sendable {
-    case jpeg, png, webp, heic, gif, mp4, mov, webm
+    case jpeg, png, webp, heic, mp4, mov, webm
 
     static let maxBytes: Int64 = 16 * 1024 * 1024
     static let maxTotal = 12
@@ -12,7 +12,6 @@ nonisolated enum GoaliathComposerMediaFormat: String, Sendable {
     var fileExtension: String { self == .jpeg ? "jpg" : rawValue }
     var kind: String {
         switch self {
-        case .gif: return "gif"
         case .mp4, .mov, .webm: return "video"
         default: return "image"
         }
@@ -23,7 +22,8 @@ nonisolated enum GoaliathComposerMediaFormat: String, Sendable {
         func ascii(_ range: Range<Int>) -> String { String(decoding: bytes[range], as: UTF8.self) }
         if bytes.starts(with: [0xff, 0xd8, 0xff]) { return .jpeg }
         if bytes.starts(with: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) { return .png }
-        if ["GIF87a", "GIF89a"].contains(ascii(0..<6)) { return .gif }
+        // GIF attachments are disabled for now; reject both GIF signatures.
+        if ["GIF87a", "GIF89a"].contains(ascii(0..<6)) { return nil }
         if ascii(0..<4) == "RIFF", ascii(8..<12) == "WEBP" { return .webp }
         if bytes.starts(with: [0x1a, 0x45, 0xdf, 0xa3]) { return .webm }
         if ascii(4..<8) == "ftyp" {
@@ -51,12 +51,12 @@ nonisolated enum GoaliathComposerMediaError: LocalizedError {
         switch self {
         case .unreadable: return "This file could not be read. Choose it again."
         case .tooLarge: return "Each attachment must be 16 MB or smaller. Trim large videos before adding them."
-        case .unsupported: return "Choose a JPEG, PNG, HEIC, WebP, GIF, MP4, MOV or WebM file."
+        case .unsupported: return "Choose a JPEG, PNG, HEIC, WebP, MP4, MOV or WebM file."
         case .tooMany: return "You can attach up to 12 files in total."
-        case .tooManyOfType: return "You can attach up to 8 photos, 8 videos or 8 GIFs of each type."
+        case .tooManyOfType: return "You can attach up to 8 photos and 8 videos, up to 12 files total."
         case .invalidUpload: return "The upload service returned an unexpected media type or URL."
         case .cameraUnavailable: return "Camera capture is unavailable. Use Photos or Files instead."
-        case .audience: return "Uploads are public. Choose Everyone or remove the attachments."
+        case .audience: return "Attachments are unavailable for this content type."
         }
     }
 }
@@ -68,8 +68,8 @@ nonisolated enum GoaliathComposerMediaPolicy {
                          draftViewer: String?, currentViewer: String?) -> Bool {
         supportsOwnMedia && !uncertainSave && draftViewer == currentViewer
     }
-    static func canUpload(supportsOwnMedia: Bool, everyone: Bool) -> Bool {
-        supportsOwnMedia && everyone
+    static func canUpload(supportsOwnMedia: Bool) -> Bool {
+        supportsOwnMedia
     }
     static func canPick(canStage: Bool, busy: Bool, remaining: Int) -> Bool {
         canStage && !busy && remaining > 0

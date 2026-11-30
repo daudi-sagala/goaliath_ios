@@ -53,6 +53,7 @@ struct GoaliathComposerScheduleInput: Encodable {
     let startsAt: Date
     let endsAt: Date?
     let location: String
+    let shareConfirmed: Bool
     let scope: String
     let areaName: String?
     let image_urls: [String]

@@ -69,7 +69,7 @@ struct GoaliathOwnerSuggestionEditSheet: View {
     @State private var details: String
     @State private var images: String
     @State private var videos: String
-    @State private var gifs: String
+    private let preservedGIFURLs: [String]
 
     init(kind: GoaliathSuggestionKind, title: String, description: String, media: GoaliathMediaLinks,
          onSave: @escaping (String, String, GoaliathMediaLinks) -> Void) {
@@ -79,13 +79,13 @@ struct GoaliathOwnerSuggestionEditSheet: View {
         _details=State(initialValue:description)
         _images=State(initialValue:media.image_urls.joined(separator:"\n"))
         _videos=State(initialValue:media.video_urls.joined(separator:"\n"))
-        _gifs=State(initialValue:media.gif_urls.joined(separator:"\n"))
+        preservedGIFURLs = media.gif_urls
     }
     private func urls(_ text: String) -> [String] {
         text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
     private var media: GoaliathMediaLinks {
-        GoaliathMediaLinks(image_urls:urls(images),video_urls:urls(videos),gif_urls:urls(gifs))
+        GoaliathMediaLinks(image_urls:urls(images),video_urls:urls(videos),gif_urls:preservedGIFURLs)
     }
     private var isValid: Bool {
         let m=media
@@ -103,8 +103,8 @@ struct GoaliathOwnerSuggestionEditSheet: View {
                 Section("Media links — one HTTPS URL per line") {
                     TextField("Image URLs", text:$images, axis:.vertical).lineLimit(2...5)
                     TextField("Video URLs", text:$videos, axis:.vertical).lineLimit(2...5)
-                    TextField("GIF URLs", text:$gifs, axis:.vertical).lineLimit(2...5)
-                    Text("Up to 12 total links, maximum 8 per type.").font(.caption).foregroundStyle(.secondary)
+
+                    Text("Up to 12 total attachments, maximum 8 photos or 8 videos. Existing hidden attachments count toward the total.").font(.caption).foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("Update \(kind.displayName)")
@@ -128,10 +128,12 @@ struct GoaliathOwnerActivityEditSheet: View {
     @State private var ends: Date
     @State private var hasEnd: Bool
     @State private var location: String
+    let sharingNotice: Bool
 
-    init(title: String, details: String, startsAt: Date, endsAt: Date?, location: String,
+    init(title: String, details: String, startsAt: Date, endsAt: Date?, location: String, sharingNotice: Bool = false,
          onSave: @escaping (String, String, Date, Date?, String) -> Void) {
         self.onSave=onSave
+        self.sharingNotice=sharingNotice
         _title=State(initialValue:title)
         _details=State(initialValue:details)
         _starts=State(initialValue:startsAt)
@@ -142,6 +144,7 @@ struct GoaliathOwnerActivityEditSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                if sharingNotice { Section { Label("This activity is shared. Saved changes to its details, time and location are visible to the selected audience.", systemImage: "eye").font(.footnote) } }
                 Section("Activity details") {
                     TextField("Activity", text:$title)
                     TextField("Details", text:$details, axis:.vertical).lineLimit(3...6)

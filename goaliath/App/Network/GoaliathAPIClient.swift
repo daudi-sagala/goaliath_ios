@@ -22,10 +22,10 @@ struct GoaliathAPIClient {
         self.localDevUserID = localDevUserID
     }
 
-    /// Upload selected media to a configured public Supabase Storage bucket.
-    /// Private content must not use this public-upload helper.
-    func uploadMedia(fileURL: URL) async throws -> (url: String, kind: String) {
-        guard let url = URL(string: "v1/media/upload", relativeTo: baseURL)?.absoluteURL else {
+    /// The caller supplies the confirmed audience; profile pictures default to Everyone.
+    func uploadMedia(fileURL: URL, scope: String = "everyone") async throws -> (url: String, kind: String) {
+        let path = scope == "private" ? "v1/media/upload/private" : "v1/media/upload"
+        guard let url = URL(string: path, relativeTo: baseURL)?.absoluteURL else {
             throw GoaliathAPIError(status: 0, message: "Invalid media upload URL")
         }
         let ext = fileURL.pathExtension.lowercased()
@@ -34,12 +34,11 @@ struct GoaliathAPIClient {
         case "jpg", "jpeg": mime = "image/jpeg"
         case "png": mime = "image/png"
         case "webp": mime = "image/webp"
-        case "gif": mime = "image/gif"
         case "heic", "heif": mime = "image/heic"
         case "mp4", "m4v": mime = "video/mp4"
         case "mov": mime = "video/quicktime"
         case "webm": mime = "video/webm"
-        default: throw GoaliathAPIError(status: 415, message: "Choose JPEG, PNG, WebP, GIF, HEIC, MP4, MOV or WebM media")
+        default: throw GoaliathAPIError(status: 415, message: "Choose JPEG, PNG, WebP, HEIC, MP4, MOV or WebM media")
         }
         guard let token = try await bearerToken(), !token.isEmpty else {
             throw GoaliathAPIError(status: 401, message: "Please sign in to upload media")
@@ -49,6 +48,10 @@ struct GoaliathAPIClient {
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(mime, forHTTPHeaderField: "X-Media-Mime")
+        request.setValue(scope, forHTTPHeaderField: "X-Content-Scope")
+        let isPrivate = scope == "private"
+        request.setValue(isPrivate ? "private" : "public", forHTTPHeaderField: "X-Media-Visibility")
+        if !isPrivate { request.setValue("true", forHTTPHeaderField: "X-Public-Media-Confirmed") }
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data,response) = try await URLSession.shared.upload(for: request, fromFile: fileURL)
         guard let response = response as? HTTPURLResponse else { throw GoaliathAPIError(status: 0, message: "No upload response") }
@@ -57,6 +60,9 @@ struct GoaliathAPIClient {
             throw GoaliathAPIError(status: response.statusCode, message: detail?.error.message ?? "Upload failed (HTTP \(response.statusCode))")
         }
         let uploaded = try GoaliathJSON.decoder.decode(GoaliathUploadedMedia.self, from: data)
+        guard uploaded.isPublic == !isPrivate else {
+            throw GoaliathAPIError(status: 0, message: "Storage did not confirm the selected audience. No content was published.")
+        }
         return (uploaded.url, uploaded.kind)
     }
 
@@ -94,7 +100,14 @@ struct GoaliathAPIClient {
     }
 }
 
-private struct GoaliathUploadedMedia: Decodable { let url: String; let kind: String }
+private struct GoaliathUploadedMedia: Decodable {
+    let url: String
+    let kind: String
+    let isPublic: Bool
+    enum CodingKeys: String, CodingKey { case url, kind; case isPublic = "public" }
+}
+struct GoaliathResolvedMedia: Decodable { let url: String }
+
 
 struct GoaliathMediaLinks: Codable, Equatable {
     var image_urls: [String] = []
@@ -152,12 +165,19 @@ struct LiveScheduleDTO: Decodable, Identifiable {
     let status: TimelineScheduleStatus
     let actualStartedAt: Date?
     let location: String?
+    let scope: String?
+    let memberShared: Bool?
+    let image_urls: [String]?
+    let video_urls: [String]?
+    let gif_urls: [String]?
 
     var activity: GoaliathScheduleActivity {
         GoaliathScheduleActivity(id: id, title: title, details: details, kind: kind,
                                  startsAt: startsAt, endsAt: endsAt, status: status,
                                  actualStartedAt: actualStartedAt, location: location,
-                                 localDraftID: nil)
+                                 localDraftID: nil, memberShared: memberShared == true,
+                                 audience: scope.flatMap(TimelineVisibilityScope.fromAPI),
+                                 attachments: .init(image_urls: image_urls ?? [], video_urls: video_urls ?? [], gif_urls: gif_urls ?? []))
     }
 }
 
