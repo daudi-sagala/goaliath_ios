@@ -29,9 +29,9 @@ struct GoaliathSpotterCatalogView: View {
                             Text("Trainer studio").font(.headline).foregroundStyle(ink)
                             ForEach(trainerClasses) { offer in
                                 NavigationLink {
-                                    GoaliathSpotterLiveView(offering: offer, api: live.api)
+                                    if offer.kind == .partners { GoaliathPartnerAttendanceView(offering: offer, api: live.api) } else { GoaliathSpotterLiveView(offering: offer, api: live.api) }
                                 } label: {
-                                    Label("Lead · \(offer.title)", systemImage: "video.badge.waveform")
+                                    Label("\(offer.kind == .partners ? "Attendance" : "Lead") · \(offer.title)", systemImage: offer.kind == .partners ? "checklist" : "video.badge.waveform")
                                         .font(.subheadline.bold())
                                 }
                             }
@@ -72,6 +72,7 @@ struct GoaliathSpotterCatalogView: View {
                                     if !offer.trainerName.isEmpty {
                                         Label(offer.trainerName, systemImage: "person.crop.circle")
                                     }
+                                    if offer.liveFormat == "one_to_one" { Label("One-to-one training", systemImage: "person.2") }
                                     if offer.kind == .partners {
                                         Text(offer.partnerName).font(.subheadline.weight(.semibold))
                                         if !offer.location.isEmpty { Label(offer.location, systemImage: "mappin") }
@@ -120,5 +121,47 @@ struct GoaliathSpotterCatalogView: View {
         } catch {
             if !_Concurrency.Task<Never, Never>.isCancelled { problem = error.localizedDescription }
         }
+    }
+}
+
+
+/// Only trainer accounts assigned to this offering can access or mark attendance.
+struct GoaliathPartnerAttendanceView: View {
+    let offering: SpotterOffering
+    let api: GoaliathAPIClient
+    @State private var rows: [SpotterAttendance] = []
+    @State private var problem: String?
+    @State private var busy = false
+    @State private var selected: SpotterAttendance?
+    var body: some View {
+        List {
+            if let problem { Text(problem).foregroundStyle(.red) }
+            if rows.isEmpty { Text("No registrations to display.").foregroundStyle(.secondary) }
+            ForEach(rows) { row in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(row.memberName).font(.headline)
+                    Text(row.status == "completed" ? "Completed · \(row.completionSource ?? "legacy record")" : row.status).font(.caption)
+                    if row.status != "completed" {
+                        Button("Record completed attendance") { selected = row }.disabled(busy || Date() < (offering.startsAt ?? .distantFuture))
+                    }
+                }
+            }
+        }
+        .navigationTitle("Partner attendance")
+        .task { await reload() }
+        .refreshable { await reload() }
+        .alert("Confirm completed attendance", isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } }), presenting: selected) { row in
+            Button("Confirm") { _Concurrency.Task { await complete(row) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { row in Text("Confirm that \(row.memberName) completed this class.") }
+    }
+    private func reload() async {
+        do { let response: SpotterAttendanceEnvelope = try await api.request("v1/spotter/trainer/partner/\(offering.id)/attendance"); rows = response.attendance; problem = nil }
+        catch { problem = error.localizedDescription }
+    }
+    private func complete(_ row: SpotterAttendance) async {
+        guard !busy else { return }; busy = true; defer { busy = false }
+        do { let _: SpotterBookingStatusEnvelope = try await api.request("v1/spotter/trainer/partner/\(row.activityId)/complete", method: "POST"); await reload() }
+        catch { problem = error.localizedDescription }
     }
 }

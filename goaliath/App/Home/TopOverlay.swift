@@ -11,10 +11,8 @@ struct TopOverlay: View {
     @EnvironmentObject private var live: GoaliathLiveStore
     var geometry: GeometryProxy
     @Binding var showMenu: Bool
-    private let background = Color(hex: "EDF6F9")
+    @State private var showIntentDiscovery = false
     private let primary = Color(hex: "263B55")
-    private let secondary = Color(hex: "637D91")
-    private let accent = Color(hex: "526FA5")
     
     var body: some View {
         HStack {
@@ -36,31 +34,26 @@ struct TopOverlay: View {
             
             Spacer()
             
-            HStack {
-                Text(compactDateString(from: Date()))
-                    .font(.custom("Nunito-ExtraBold", size: 20))
-                    .foregroundStyle(primary)
-                   
+            Button { showIntentDiscovery = true } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                    Text("I'm looking for…").lineLimit(1).minimumScaleFactor(0.75)
+                }
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .foregroundStyle(primary)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(.white, in: Capsule())
             }
-            .frame(width: geometry.size.width * 0.5, height: 40, alignment: .center)
-            .background(RoundedRectangle(cornerRadius: 25).fill(.white))
-          
-            
+            .buttonStyle(.plain)
+            .accessibilityLabel("Discover what you're looking for")
+
             Spacer()
             
             //MARK: token count button
             GoaliathTokenHeaderButton(wallet: live.profile?.tokens ?? UserToken(balance: 0, earnedTotal: 0, purchasedTotal: 0, giftsReceivedTotal: 0, giftsSentTotal: 0, spentTotal: 0, recentTransactions: []))
         }
         .padding(.horizontal)
+        .sheet(isPresented: $showIntentDiscovery) { GoaliathInstantIntentView() }
     }
     
-    private func compactDateString(from date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = .autoupdatingCurrent
-        formatter.timeZone = TimeZone(identifier: TimeZone.current.identifier) ?? .current
-        formatter.dateFormat = "EEE • MMM d"
-        return formatter.string(from: date).uppercased()
-    }
 }
-
-

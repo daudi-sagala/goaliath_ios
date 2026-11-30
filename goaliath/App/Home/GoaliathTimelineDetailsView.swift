@@ -1,4 +1,8 @@
 import SwiftUI
+import PhotosUI
+import UniformTypeIdentifiers
+import AVFoundation
+import UIKit
 
 // All category choices and their fields stay on screen two. Spotter is a
 // subordinate catalog sheet rather than a third creation step.
@@ -22,6 +26,17 @@ struct GoaliathTimelineDetailsView: View {
     let option: GoaliathTimelineOption
     @Binding var busy: Bool
     let onDone: () -> Void
+
+    init(option: GoaliathTimelineOption, busy: Binding<Bool>, onDone: @escaping () -> Void, initialTitle: String = "") {
+        self.option = option
+        self._busy = busy
+        self.onDone = onDone
+        self._title = State(initialValue: initialTitle)
+        if !initialTitle.isEmpty && option == .request {
+            self._hasExpiry = State(initialValue: true)
+            self._expiry = State(initialValue: Date().addingTimeInterval(86400))
+        }
+    }
     @EnvironmentObject private var live: GoaliathLiveStore
     @State private var title = ""
     @State private var details = ""
@@ -59,13 +74,19 @@ struct GoaliathTimelineDetailsView: View {
     @State private var giftAttempt: GoaliathComposerGiftInput?
     @State private var giftKey = UUID().uuidString
     @State private var bookingKey = UUID().uuidString
-    @State private var imageLinks = ""
-    @State private var videoLinks = ""
-    @State private var gifLinks = ""
+    @StateObject private var attachments = GoaliathComposerMediaStore()
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var showMediaFiles = false
+    @State private var showMediaPhotos = false
+    @State private var cameraMode: GoaliathComposerCameraMode?
+    @State private var cameraSettingsAvailable = false
+    @State private var confirmPublicMedia = false
+    @State private var mediaStatus: String?
+    @State private var mediaError: String?
+    @State private var draftViewer: String?
     @State private var problem: String?
     @State private var success: String?
     @State private var uncertainSave = false
-    @State private var mediaExpanded = false
     @State private var showLeaveGift = false
 
     private let accent = Color(hex: "526FA5")
@@ -76,23 +97,27 @@ struct GoaliathTimelineDetailsView: View {
     private var balance: Int { live.profile?.tokens.balance ?? 0 }
     private var fixedSpotterTime: Bool { spotter?.isScheduledClass == true }
     private var parsedSteps: [String] { lines(steps) }
-    private var media: GoaliathMediaLinks { .init(image_urls: lines(imageLinks), video_urls: lines(videoLinks), gif_urls: lines(gifLinks)) }
+    // Staging files on-device is separate from sending them to public storage.
+    // The audience is checked only at submission; selecting media never changes it.
+    private var supportsOwnMedia: Bool { chosenCatalog == nil && spotter == nil }
+    private var allowsUploads: Bool {
+        GoaliathComposerMediaPolicy.canUpload(supportsOwnMedia: supportsOwnMedia, everyone: scope == .everyone)
+    }
+    private var canStageMedia: Bool {
+        GoaliathComposerMediaPolicy.canStage(supportsOwnMedia: supportsOwnMedia, uncertainSave: uncertainSave,
+            draftViewer: draftViewer, currentViewer: live.profile?.userId)
+    }
+    private var canPickMedia: Bool {
+        GoaliathComposerMediaPolicy.canPick(canStage: canStageMedia, busy: busy, remaining: attachments.remaining)
+    }
     private var audienceArea: String? { scope.requiresArea ? clean(area) : nil }
     private var giftInput: GoaliathComposerGiftInput? {
         guard let recipient, let count = Int(amount), (1...500).contains(count), count <= balance, message.utf16.count <= 500 else { return nil }
         return .init(receiverId: recipient.id, tokenCount: count, message: clean(message))
     }
-    private var mediaValid: Bool {
-        let groups = [media.image_urls, media.video_urls, media.gif_urls]
-        return media.total <= 12 && groups.allSatisfy { group in
-            group.count <= 8 && Set(group).count == group.count && group.allSatisfy { text in
-                guard text.utf16.count <= 2048, let url = URLComponents(string: text) else { return false }
-                return url.scheme?.lowercased() == "https" && url.host?.isEmpty == false && url.user == nil && url.password == nil && url.fragment == nil
-            }
-        }
-    }
+    private var mediaValid: Bool { !attachments.hasFiles || allowsUploads }
     private var canSubmit: Bool {
-        guard !busy, !uncertainSave, success == nil, !live.isPreviewMode, live.profile != nil else { return false }
+        guard !busy, !uncertainSave, success == nil, !live.isPreviewMode, let viewer = live.profile?.userId, draftViewer == nil || draftViewer == viewer, mediaValid else { return false }
         if option == .tokens { return tokenMode == .send && (giftAttempt != nil || giftInput != nil) }
         if option == .activity, let offer = spotter {
             return startsAt > Date().addingTimeInterval(-60) && (!hasEnd || endsAt > startsAt) && (!offer.isScheduledClass || (offer.startsAt != nil && offer.endsAt != nil))
@@ -111,7 +136,7 @@ struct GoaliathTimelineDetailsView: View {
         }
     }
 
-    var body: some View {
+    private var composerForm: some View {
         Form {
             if let success {
                 Section {
@@ -130,7 +155,7 @@ struct GoaliathTimelineDetailsView: View {
                 case .tokens: tokenSections
                 case .goal: EmptyView() // handled directly in AddToTimelineSheet
                 }
-                if option != .tokens && spotter == nil { mediaSection }
+                if option != .tokens { mediaSection }
                 if let problem { Section { Label(problem, systemImage: "exclamationmark.circle").foregroundStyle(.red).font(.footnote) } }
                 if live.isPreviewMode { Section { Text("Preview only. Sign in to save changes.").font(.footnote) } }
                 if option != .tokens || tokenMode == .send { submitSection }
@@ -156,6 +181,55 @@ struct GoaliathTimelineDetailsView: View {
             Button("Stay", role: .cancel) { }
         } message: {
             Text("We could not confirm the last transfer. Check your wallet before sending again. Staying here lets you safely retry the same transfer.")
+        }
+    }
+
+    var body: some View {
+        composerForm
+        .confirmationDialog("Share these attachments publicly?", isPresented: $confirmPublicMedia, titleVisibility: .visible) {
+            Button("Change audience to Everyone") { scope = .everyone }
+            Button("Keep current audience", role: .cancel) { }
+        } message: {
+            Text("This changes the audience of the entire item. Uploaded files can be opened by anyone with their URL, even outside Goaliath. Only continue if you intend to share them publicly.")
+        }
+        .fullScreenCover(item: $cameraMode) { mode in
+            GoaliathComposerCamera(mode: mode, onCapture: handleCameraCapture, onCancel: { cameraMode = nil })
+                .ignoresSafeArea()
+        }
+        .photosPicker(isPresented: $showMediaPhotos, selection: $photoItems,
+                      maxSelectionCount: max(1, attachments.remaining), selectionBehavior: .ordered,
+                      matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
+        .onAppear { if draftViewer == nil { draftViewer = live.profile?.userId } }
+        .onChange(of: live.profile?.userId) { _, viewer in
+            if draftViewer == nil {
+                // Never carry a preview or signed-out draft's files into a new account.
+                if viewer != nil { attachments.removeAll(); cameraMode = nil; showMediaPhotos = false; showMediaFiles = false }
+                draftViewer = viewer
+            } else if let original = draftViewer, viewer != original {
+                attachments.removeAll()
+                cameraMode = nil
+                showMediaPhotos = false
+                showMediaFiles = false
+                uncertainSave = true
+                problem = "Your account changed. Close this form and start again."
+            }
+        }
+        .onChange(of: photoItems) { _, items in
+            guard !items.isEmpty else { return }
+            guard canPickMedia else { photoItems = []; mediaError = "The form changed or the attachment limit was reached. Please try again."; return }
+            let viewer = draftViewer
+            busy = true
+            _Concurrency.Task { await importPhotos(items, viewer: viewer) }
+        }
+        .fileImporter(isPresented: $showMediaFiles, allowedContentTypes: [.jpeg, .png, .heic, UTType(filenameExtension: "webp") ?? .png, .movie, .mpeg4Movie, .quickTimeMovie, UTType(filenameExtension: "webm") ?? .movie], allowsMultipleSelection: true) { result in
+            guard canPickMedia else { return }
+            switch result {
+            case .success(let urls):
+                let viewer = draftViewer
+                busy = true
+                _Concurrency.Task { await importFiles(urls, viewer: viewer) }
+            case .failure(let error): mediaError = error.localizedDescription
+            }
         }
         .onChange(of: startsAt) { _, date in if !fixedSpotterTime && endsAt <= date { endsAt = date.addingTimeInterval(30 * 60) } }
         .onChange(of: type) { _, _ in if option == .activity { resetActivityType() } }
@@ -293,14 +367,189 @@ struct GoaliathTimelineDetailsView: View {
     }
     private var mediaSection: some View {
         Section {
-            DisclosureGroup("Media links (optional)", isExpanded: $mediaExpanded) {
-                TextField("HTTPS image URLs, one per line", text: $imageLinks, axis: .vertical).lineLimit(1...4).textInputAutocapitalization(.never).autocorrectionDisabled()
-                TextField("HTTPS video URLs, one per line", text: $videoLinks, axis: .vertical).lineLimit(1...4).textInputAutocapitalization(.never).autocorrectionDisabled()
-                TextField("HTTPS GIF URLs, one per line", text: $gifLinks, axis: .vertical).lineLimit(1...4).textInputAutocapitalization(.never).autocorrectionDisabled()
-                Text("Up to 12 links total, 8 per type. Links retain their original access permissions.").font(.caption).foregroundStyle(muted)
-                if !mediaValid { Text("Check link format, duplicates and limits.").font(.caption).foregroundStyle(.red) }
+            if spotter != nil {
+                Text("Spotter sessions use the trainer's media. Your own attachments are available for custom activities.")
+                    .font(.caption).foregroundStyle(muted)
+            } else if chosenCatalog != nil {
+                Text("Activities copied from suggestions are private. Private media storage is not configured.")
+                    .font(.caption).foregroundStyle(muted)
+            } else {
+                mediaSourceButton("Choose photos or videos", icon: "photo.on.rectangle.angled") {
+                    mediaError = nil; showMediaPhotos = true
+                }
+                mediaSourceButton("Browse photo or video files", icon: "folder.badge.plus") {
+                    mediaError = nil; showMediaFiles = true
+                }
+                mediaSourceButton("Take photo", icon: "camera") {
+                    _Concurrency.Task { await prepareCamera(.photo) }
+                }
+                mediaSourceButton("Record video", icon: "video") {
+                    _Concurrency.Task { await prepareCamera(.video) }
+                }
+                if cameraSettingsAvailable {
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    } label: { Label("Open Settings to allow camera or microphone", systemImage: "gear") }
+                    .buttonStyle(.borderless)
+                }
+                if attachments.remaining == 0 {
+                    Text("Attachment limit reached. Remove a file to add another.")
+                        .font(.caption).foregroundStyle(muted)
+                }
+                if live.isPreviewMode || live.profile == nil {
+                    Text("You can preview local attachments. Sign in to save and upload them.")
+                        .font(.caption).foregroundStyle(muted)
+                }
+                if !allowsUploads {
+                    Label("You can select or capture files now. They stay on this device. Publishing attachments requires Everyone until private storage is available.", systemImage: "lock.shield")
+                        .font(.caption).foregroundStyle(muted)
+                } else {
+                    Label("Uploaded files are public, including outside Goaliath. Only attach media you want to share publicly.", systemImage: "globe")
+                        .font(.caption).foregroundStyle(muted)
+                }
             }
-        }.disabled(busy)
+            ForEach(attachments.items) { item in
+                GoaliathComposerAttachmentRow(item: item, remove: { attachments.remove(item.id); mediaError = nil })
+            }
+            if attachments.hasFiles && !allowsUploads {
+                if supportsOwnMedia {
+                    Text("To save with these attachments, explicitly change the audience to Everyone, or remove the attachments to keep the current audience.")
+                        .font(.footnote).foregroundStyle(.orange)
+                    Button { confirmPublicMedia = true } label: {
+                        Label("Review public sharing", systemImage: "globe")
+                    }.buttonStyle(.borderless)
+                } else {
+                    Text("Remove the attachments before saving this private booking or copied activity, or return to a custom activity.")
+                        .font(.footnote).foregroundStyle(.orange)
+                }
+            }
+            if let mediaStatus { ProgressView(mediaStatus).font(.footnote) }
+            if let mediaError { Label(mediaError, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.red) }
+        } header: {
+            Text("Photos & videos")
+        } footer: {
+            Text("\(attachments.items.count)/12 files • up to 8 per type • 16 MB per file. Files upload only when you save. Camera videos are limited to 15 seconds.")
+        }
+        .disabled(busy || uncertainSave)
+    }
+
+    private func mediaSourceButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Label(title, systemImage: icon)
+                Spacer()
+                Image(systemName: "plus.circle").font(.subheadline)
+            }.contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(!canPickMedia)
+    }
+
+    @MainActor private func prepareCamera(_ mode: GoaliathComposerCameraMode) async {
+        guard canPickMedia else { return }
+        mediaError = nil; cameraSettingsAvailable = false
+        let kind = mode == .photo ? "image" : "video"
+        guard attachments.items.filter({ $0.kind == kind }).count < GoaliathComposerMediaFormat.maxPerKind else {
+            mediaError = GoaliathComposerMediaError.tooManyOfType.localizedDescription; return
+        }
+        guard UIImagePickerController.isSourceTypeAvailable(.camera),
+              UIImagePickerController.availableMediaTypes(for: .camera)?.contains(mode.mediaType) == true else {
+            mediaError = "Camera capture is unavailable on this device. Use Photos or Files instead. Test capture on a physical iPhone."
+            return
+        }
+        guard Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") as? String != nil,
+              mode != .video || Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") as? String != nil else {
+            mediaError = "Camera privacy descriptions are missing from Info.plist. Apply the included camera setup instructions."
+            return
+        }
+        // Keep the draft stable while the system permission prompt is open.
+        let viewer = draftViewer
+        busy = true; mediaStatus = "Checking camera access…"
+        defer { busy = false; mediaStatus = nil }
+        guard await requestCapturePermission(.video) else {
+            cameraSettingsAvailable = true
+            mediaError = "Camera access is not allowed. Allow Camera in Settings to take a photo or video."
+            return
+        }
+        if mode == .video {
+            guard await requestCapturePermission(.audio) else {
+                cameraSettingsAvailable = true
+                mediaError = "Microphone access is not allowed. Allow Microphone in Settings to record video with sound."
+                return
+            }
+        }
+        guard canStageMedia, draftViewer == viewer, attachments.remaining > 0, !_Concurrency.Task<Never, Never>.isCancelled else { return }
+        cameraMode = mode
+    }
+
+    private func requestCapturePermission(_ type: AVMediaType) async -> Bool {
+        switch AVCaptureDevice.authorizationStatus(for: type) {
+        case .authorized: return true
+        case .notDetermined: return await AVCaptureDevice.requestAccess(for: type)
+        case .denied, .restricted: return false
+        @unknown default: return false
+        }
+    }
+
+    @MainActor private func handleCameraCapture(_ result: Result<GoaliathComposerCapture, Error>) {
+        // The camera's temporary movie URL is only guaranteed during its delegate
+        // callback. Copy synchronously before dismissing the controller.
+        defer { cameraMode = nil }
+        guard cameraMode != nil, canPickMedia else { return }
+        do {
+            switch try result.get() {
+            case .photo(let image):
+                try attachments.addCapturedPhoto(image)
+            case .video(let url):
+                try attachments.add(url)
+            }
+            mediaError = nil
+        } catch { mediaError = error.localizedDescription }
+    }
+
+    @MainActor private func importPhotos(_ items: [PhotosPickerItem], viewer: String?) async {
+        mediaError = nil
+        defer { photoItems = []; mediaStatus = nil; busy = false }
+        var failures: [String] = []
+        for (index, item) in items.enumerated() {
+            guard attachments.remaining > 0 else { failures.append(GoaliathComposerMediaError.tooMany.localizedDescription); break }
+            mediaStatus = "Preparing \(index + 1) of \(items.count)…"
+            do {
+                guard !item.supportedContentTypes.contains(where: { $0.conforms(to: .gif) }) else { throw GoaliathComposerMediaError.unsupported }
+                guard let file = try await item.loadTransferable(type: GoaliathComposerImportedFile.self) else { throw GoaliathComposerMediaError.unreadable }
+                defer { try? FileManager.default.removeItem(at: file.url) }
+                guard canStageMedia, draftViewer == viewer else { throw CancellationError() }
+                try attachments.add(file.url)
+            } catch { failures.append(error.localizedDescription) }
+        }
+        if !failures.isEmpty { mediaError = Array(Set(failures)).sorted().joined(separator: "\n") }
+    }
+    @MainActor private func importFiles(_ urls: [URL], viewer: String?) async {
+        mediaError = nil
+        defer { mediaStatus = nil; busy = false }
+        var failures: [String] = []
+        for (index, url) in urls.enumerated() {
+            guard attachments.remaining > 0 else { failures.append(GoaliathComposerMediaError.tooMany.localizedDescription); break }
+            mediaStatus = "Preparing \(index + 1) of \(urls.count)…"
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            do {
+                guard canStageMedia, draftViewer == viewer else { throw CancellationError() }
+                try attachments.add(url)
+            } catch { failures.append("\(url.lastPathComponent): \(error.localizedDescription)") }
+        }
+        if !failures.isEmpty { mediaError = failures.joined(separator: "\n") }
+    }
+    @MainActor private func uploadAttachments(viewer: String) async throws -> GoaliathMediaLinks {
+        guard attachments.hasFiles else { return .init() }
+        guard allowsUploads else { throw GoaliathComposerMediaError.audience }
+        let pending = attachments.items.filter { $0.uploadedURL == nil }
+        for (index, item) in pending.enumerated() {
+            mediaStatus = "Uploading \(index + 1) of \(pending.count)…"
+            let response = try await live.composerUploadMedia(fileURL: item.fileURL, expectedViewer: viewer)
+            try attachments.recordUpload(item.id, url: response.url, kind: response.kind)
+        }
+        return try attachments.uploadedLinks()
     }
     @ViewBuilder private var tokenSections: some View {
         Section {
@@ -369,11 +618,14 @@ struct GoaliathTimelineDetailsView: View {
                 if option == .tokens && giftAttempt == nil { confirmGift = true }
                 else { _Concurrency.Task { await submit() } }
             } label: {
-                HStack { if busy { ProgressView().tint(.white) }; Text(busy ? "Saving…" : submitLabel).fontWeight(.bold) }
+                HStack { if busy { ProgressView().tint(.white) }; Text(busy ? (mediaStatus ?? "Saving…") : submitLabel).fontWeight(.bold) }
                     .frame(maxWidth: .infinity).padding(.vertical, 7)
             }.buttonStyle(.borderedProminent).tint(accent).disabled(!canSubmit)
             if uncertainSave { Button("Close and check saved items", action: onDone).font(.footnote) }
-            else if !canSubmit && !busy && option != .tokens { Text("Complete the required details, choose a valid time and check any media links.").font(.caption).foregroundStyle(muted) }
+            else if !canSubmit && !busy && option != .tokens {
+                Text(!mediaValid ? "Attachments cannot be published to this audience yet. Review public sharing or remove them." : "Complete the required details and choose a valid time.")
+                    .font(.caption).foregroundStyle(muted)
+            }
         }
     }
 
@@ -421,21 +673,32 @@ struct GoaliathTimelineDetailsView: View {
         }
     }
     @MainActor private func submit() async {
-        guard canSubmit else { return }
-        busy = true; problem = nil
-        defer { busy = false }
-        let media = media, visibility = GoaliathLiveStore.scope(scope)
+        guard canSubmit, let viewer = live.profile?.userId else { return }
+        busy = true; problem = nil; mediaError = nil
+        defer { busy = false; mediaStatus = nil }
+        let media: GoaliathMediaLinks
+        // Upload failures occur before any content mutation. Allow a retry and
+        // reuse successful upload URLs without sending those files again.
+        do {
+            media = try await uploadAttachments(viewer: viewer)
+            guard live.profile?.userId == viewer else { throw CancellationError() }
+        } catch {
+            mediaError = "Upload not completed. No content was saved. \(error.localizedDescription)"
+            return
+        }
+        mediaStatus = nil
+        let visibility = GoaliathLiveStore.scope(scope)
         let previouslyUnconfirmedGift = giftAttempt != nil
         do {
             switch option {
             case .request, .tip:
                 try await live.composerCreatePost(.init(type: option.rawValue, subject: cleanTitle, body: cleanDetails, scope: visibility,
                     areaName: audienceArea, expiresAt: hasExpiry ? expiry : nil, goalId: option == .request && !goalId.isEmpty ? goalId : nil,
-                    image_urls: media.image_urls, video_urls: media.video_urls, gif_urls: media.gif_urls))
+                    image_urls: media.image_urls, video_urls: media.video_urls, gif_urls: media.gif_urls), expectedViewer: viewer)
                 success = option == .request ? "Request saved" : "Tip saved"
             case .suggestion:
                 try await live.composerCreateSuggestion(.init(kind: type.rawValue, title: cleanTitle, description: cleanDetails, durationMinutes: duration,
-                    steps: parsedSteps, scope: visibility, areaName: audienceArea, image_urls: media.image_urls, video_urls: media.video_urls, gif_urls: media.gif_urls))
+                    steps: parsedSteps, scope: visibility, areaName: audienceArea, image_urls: media.image_urls, video_urls: media.video_urls, gif_urls: media.gif_urls), expectedViewer: viewer)
                 success = "Suggestion saved"
             case .activity:
                 if let spotter {
@@ -444,7 +707,7 @@ struct GoaliathTimelineDetailsView: View {
                 } else {
                     try await live.composerCreateActivity(.init(kind: type.rawValue, sourceId: chosenCatalog?.id, title: cleanTitle, details: cleanDetails, startsAt: startsAt,
                         endsAt: hasEnd ? endsAt : nil, location: clean(location), scope: visibility, areaName: audienceArea,
-                        image_urls: media.image_urls, video_urls: media.video_urls, gif_urls: media.gif_urls))
+                        image_urls: media.image_urls, video_urls: media.video_urls, gif_urls: media.gif_urls), expectedViewer: viewer)
                     success = "Activity added to your schedule"
                 }
             case .tokens:
@@ -455,6 +718,7 @@ struct GoaliathTimelineDetailsView: View {
                 success = "Sent \(response.tokenCount) tokens to \(recipient?.name ?? "your connection")"
             case .goal: return
             }
+            attachments.removeAll()
         } catch {
             let definitiveRejection = (error as? GoaliathAPIError).map { (400..<500).contains($0.status) } ?? false
             if option == .tokens {

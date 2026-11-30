@@ -12,7 +12,7 @@ enum SpotterKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .onDemand: "On Demand"
         case .virtualLive: "Virtual Live"
-        case .partners: "Partners"
+        case .partners: "Offline · Partners"
         }
     }
     var icon: String {
@@ -25,7 +25,7 @@ enum SpotterKind: String, Codable, CaseIterable, Identifiable {
     var detail: String {
         switch self {
         case .onDemand: "Follow recorded workouts at your own pace."
-        case .virtualLive: "Join trainer-led classes streamed through Goaliath."
+        case .virtualLive: "Join live classes or one-to-one training through Goaliath."
         case .partners: "Book in-person classes with gyms and studios."
         }
     }
@@ -42,6 +42,7 @@ struct SpotterExercise: Codable, Hashable {
 struct SpotterOffering: Codable, Identifiable, Hashable {
     let id: String
     let kind: SpotterKind
+    let liveFormat: String?
     let title: String
     let description: String
     let trainerName: String
@@ -71,6 +72,7 @@ struct SpotterBooking: Decodable {
     let status: String
     let startedAt: Date?
     let completedAt: Date?
+    let completionSource: String?
 }
 
 struct SpotterCatalogEnvelope: Decodable { let offerings: [SpotterOffering] }
@@ -84,7 +86,7 @@ struct SpotterBookResponse: Decodable {
     let activity: LiveScheduleDTO
     let replayed: Bool
 }
-struct SpotterBookingStatusEnvelope: Decodable { let booking: SpotterBooking }
+struct SpotterBookingStatusEnvelope: Decodable { let booking: SpotterBooking?; let session: SpotterWorkoutSession? }
 struct SpotterBookRequest: Encodable {
     let offeringId: String
     let startsAt: Date
@@ -94,6 +96,7 @@ struct SpotterLiveCredentials: Decodable {
     let serverURL: String
     let token: String
     let isTrainer: Bool
+    let canPublish: Bool?
     let offeringId: String
 }
 struct SpotterMessage: Decodable, Identifiable {
@@ -106,3 +109,37 @@ struct SpotterMessage: Decodable, Identifiable {
 struct SpotterMessagesEnvelope: Decodable { let messages: [SpotterMessage] }
 struct SpotterCreatedMessage: Decodable { let message: SpotterMessage }
 struct SpotterSendMessage: Encodable { let body: String }
+
+struct SpotterWorkoutSession: Decodable, Identifiable {
+    let id: String
+    let activityId: String
+    let kind: SpotterKind
+    let status: String
+    let exercisePlan: [SpotterExercise]
+    let completedIndices: [Int]
+    let exerciseResults: [SpotterRecordedExercise]?
+    let startedAt: Date
+    let endedAt: Date?
+    let firstJoinedAt: Date?
+}
+struct SpotterWorkoutEnvelope: Decodable {
+    let activity: LiveScheduleDTO
+    let recommendedOfferingId: String?
+    let booking: SpotterBooking?
+    let offering: SpotterOffering?
+    let session: SpotterWorkoutSession?
+}
+struct SpotterSessionEnvelope: Decodable { let session: SpotterWorkoutSession }
+struct SpotterExerciseResult: Encodable { let index: Int }
+struct SpotterAttendance: Decodable, Identifiable {
+    let activityId: String
+    let memberName: String
+    let status: String
+    let completionSource: String?
+    var id: String { activityId }
+}
+struct SpotterAttendanceEnvelope: Decodable { let attendance: [SpotterAttendance] }
+
+struct SpotterReserveRecommendation: Encodable { let offeringId: String; let activityId: String }
+
+struct SpotterRecordedExercise: Decodable { let index: Int; let completedAt: Date }

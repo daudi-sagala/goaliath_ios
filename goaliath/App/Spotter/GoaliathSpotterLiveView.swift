@@ -15,6 +15,7 @@ final class GoaliathSpotterLiveKitClient: NSObject, ObservableObject {
     @Published private(set) var cameraOn = false
     @Published private(set) var micOn = false
     @Published private(set) var isTrainer = false
+    @Published private(set) var canPublish = false
     private lazy var room = Room(delegate: self)
 
     func connect(_ credentials: SpotterLiveCredentials) async throws {
@@ -23,6 +24,7 @@ final class GoaliathSpotterLiveKitClient: NSObject, ObservableObject {
             throw GoaliathAPIError(status: 0, message: "Invalid LiveKit server URL")
         }
         isTrainer = credentials.isTrainer
+        canPublish = credentials.canPublish ?? credentials.isTrainer
         status = "Connecting video…"
         try await room.connect(url: url.absoluteString, token: credentials.token)
         connected = true
@@ -32,7 +34,7 @@ final class GoaliathSpotterLiveKitClient: NSObject, ObservableObject {
     }
 
     func disconnect() async {
-        if isTrainer {
+        if canPublish {
             try? await room.localParticipant.setCamera(enabled: false)
             try? await room.localParticipant.setMicrophone(enabled: false)
         }
@@ -46,13 +48,13 @@ final class GoaliathSpotterLiveKitClient: NSObject, ObservableObject {
     }
 
     func toggleCamera() async throws {
-        guard isTrainer, connected else { return }
+        guard canPublish, connected else { return }
         let newValue = !cameraOn
         try await room.localParticipant.setCamera(enabled: newValue)
         cameraOn = newValue
     }
     func toggleMic() async throws {
-        guard isTrainer, connected else { return }
+        guard canPublish, connected else { return }
         let newValue = !micOn
         try await room.localParticipant.setMicrophone(enabled: newValue)
         micOn = newValue
@@ -101,6 +103,7 @@ final class GoaliathSpotterLiveKitClient: ObservableObject {
     @Published private(set) var cameraOn = false
     @Published private(set) var micOn = false
     @Published private(set) var isTrainer = false
+    @Published private(set) var canPublish = false
     func connect(_ credentials: SpotterLiveCredentials) async throws {
         throw GoaliathAPIError(status: 503, message: "Add the LiveKit Swift SDK package to the Goaliath target")
     }
@@ -115,6 +118,7 @@ final class GoaliathSpotterLiveKitClient: ObservableObject {
 struct GoaliathSpotterLiveView: View {
     let offering: SpotterOffering
     let api: GoaliathAPIClient
+    var onConnected: (() async -> Void)? = nil
 
     @StateObject private var media = GoaliathSpotterLiveKitClient()
     @State private var messages: [SpotterMessage] = []
@@ -152,10 +156,12 @@ struct GoaliathSpotterLiveView: View {
                         .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
                 }
                 HStack(spacing: 12) {
+                    if !media.connected { Button("Reconnect") { _Concurrency.Task { await connect() } }.buttonStyle(.bordered) }
+                    if media.connected, onConnected != nil { Button("Sync attendance") { _Concurrency.Task { await onConnected?() } }.buttonStyle(.bordered) }
                     Button { showChat = true } label: {
                         Label("Class chat", systemImage: "message.fill")
                     }.buttonStyle(.borderedProminent)
-                    if media.isTrainer {
+                    if media.canPublish {
                         Button {
                             _Concurrency.Task { await controlCamera() }
                         } label: { Label(media.cameraOn ? "Camera off" : "Camera on",
@@ -217,6 +223,7 @@ struct GoaliathSpotterLiveView: View {
             let credentials: SpotterLiveCredentials = try await api.request(
                 "v1/spotter/live/\(offering.id)/token", method: "POST")
             try await media.connect(credentials)
+            await onConnected?()
             problem = nil
         } catch { problem = error.localizedDescription }
     }

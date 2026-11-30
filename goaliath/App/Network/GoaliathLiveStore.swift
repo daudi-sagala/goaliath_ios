@@ -239,20 +239,32 @@ final class GoaliathLiveStore: ObservableObject {
         try checkComposerSession(session.epoch, session.viewer)
         return response.members
     }
-    func composerCreatePost(_ body: GoaliathComposerPostInput) async throws {
+    /// Upload through the existing authenticated public-media API. The draft's
+    /// member identity must still match before and after each file transfer.
+    func composerUploadMedia(fileURL: URL, expectedViewer: String) async throws -> (url: String, kind: String) {
         let session = try await composerSession()
+        guard session.viewer == expectedViewer else { throw CancellationError() }
+        let result = try await session.api.uploadMedia(fileURL: fileURL)
+        try checkComposerSession(session.epoch, session.viewer)
+        return result
+    }
+    func composerCreatePost(_ body: GoaliathComposerPostInput, expectedViewer: String? = nil) async throws {
+        let session = try await composerSession()
+        guard expectedViewer == nil || expectedViewer == session.viewer else { throw CancellationError() }
         let _: LivePostResult = try await session.api.request("v1/posts", method: "POST", body: body)
         try checkComposerSession(session.epoch, session.viewer)
         reconcileComposer(session.epoch)
     }
-    func composerCreateSuggestion(_ body: GoaliathComposerSuggestionInput) async throws {
+    func composerCreateSuggestion(_ body: GoaliathComposerSuggestionInput, expectedViewer: String? = nil) async throws {
         let session = try await composerSession()
+        guard expectedViewer == nil || expectedViewer == session.viewer else { throw CancellationError() }
         let _: GoaliathComposerSuggestionResult = try await session.api.request("v1/suggestions", method: "POST", body: body)
         try checkComposerSession(session.epoch, session.viewer)
         reconcileComposer(session.epoch)
     }
-    func composerCreateActivity(_ body: GoaliathComposerScheduleInput) async throws {
+    func composerCreateActivity(_ body: GoaliathComposerScheduleInput, expectedViewer: String? = nil) async throws {
         let session = try await composerSession()
+        guard expectedViewer == nil || expectedViewer == session.viewer else { throw CancellationError() }
         let path = body.sourceId == nil ? "v1/timeline" : "v1/suggestions/schedule"
         let response: LiveCreatedActivity = try await session.api.request(path, method: "POST", body: body)
         try checkComposerSession(session.epoch, session.viewer)
@@ -540,6 +552,31 @@ final class GoaliathLiveStore: ObservableObject {
             "v1/suggestions/\(contentId)/responses", method: "POST", body: ["body": text])
         try await refreshFeed()
     }
+    func createInstantIntent(text: String, expectedViewer: String) async throws -> GoaliathInstantCreated.Intent {
+        let session = try await composerSession()
+        guard session.viewer == expectedViewer else { throw CancellationError() }
+        let created: GoaliathInstantCreated = try await session.api.request("v1/intents", method: "POST",
+            body: GoaliathInstantInput(text: text, expiresAt: Date().addingTimeInterval(86400)))
+        try checkComposerSession(session.epoch, session.viewer)
+        return created.intent
+    }
+
+    func instantIntentMatches(id: String, expectedViewer: String) async throws -> GoaliathInstantSearchResult {
+        let session = try await composerSession()
+        guard session.viewer == expectedViewer else { throw CancellationError() }
+        let result: GoaliathInstantSearchResult = try await session.api.request("v1/intents/\(id)/matches")
+        try checkComposerSession(session.epoch, session.viewer)
+        return result
+    }
+
+    func instantIntentConnect(memberID: String, expectedViewer: String) async throws {
+        let session = try await composerSession()
+        guard session.viewer == expectedViewer else { throw CancellationError() }
+        let _: GoaliathInstantConnectionResponse = try await session.api.request("v1/connections/request", method: "POST", body: ["memberId": memberID])
+        try checkComposerSession(session.epoch, session.viewer)
+        reconcileComposer(session.epoch)
+    }
+
     func loadMatches(for intentID: String) async throws -> [LiveMatch] {
         if isPreviewMode { return [] }
         let result: LiveMatchesEnvelope = try await api.request("v1/intents/\(intentID)/matches")

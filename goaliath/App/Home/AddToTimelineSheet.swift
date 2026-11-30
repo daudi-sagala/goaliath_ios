@@ -437,6 +437,7 @@ struct AddToTimelineSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var path: [GoaliathTimelineOption] = []
+    @State private var showInstantIntent = false
     @State private var busy = false
     private let ink = Color(hex: "263B55")
     private let muted = Color(hex: "637D91")
@@ -452,6 +453,12 @@ struct AddToTimelineSheet: View {
                         Text("Ask your network, share something useful, or plan your next step.")
                             .font(.subheadline).foregroundStyle(muted)
                     }
+                    Button { showInstantIntent = true } label: {
+                        Label("I'm looking for…", systemImage: "magnifyingglass")
+                            .font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding().foregroundStyle(ink)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 18))
+                    }.buttonStyle(.plain)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 12)], spacing: 12) {
                         ForEach(GoaliathTimelineOption.allCases) { option in
                             NavigationLink(value: option) { optionTile(option) }.buttonStyle(.plain)
@@ -482,6 +489,7 @@ struct AddToTimelineSheet: View {
             }
         }
         .tint(accent)
+        .sheet(isPresented: $showInstantIntent) { GoaliathInstantIntentView() }
         .interactiveDismissDisabled(busy)
         .presentationDragIndicator(.visible)
     }

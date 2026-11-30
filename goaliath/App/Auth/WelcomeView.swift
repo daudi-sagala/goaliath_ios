@@ -31,7 +31,7 @@ struct WelcomeView: View {
                     .foregroundStyle(navy)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("Find the people, connections, and opportunities that can help you reach your goals.")
+                Text("Goaliath helps you reach your goals by connecting you to the hidden networks around you.")
                     .font(.custom("Nunito-Regular", size: 17))
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
