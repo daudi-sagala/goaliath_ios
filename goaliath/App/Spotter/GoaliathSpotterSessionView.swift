@@ -32,7 +32,10 @@ struct GoaliathSpotterSessionView: View {
                         if session.kind == .virtualLive, let offering = workout.offering {
                             GoaliathSpotterLiveView(offering: offering, api: live.api, onConnected: { await recordJoin() })
                         } else if !session.exercisePlan.isEmpty {
-                            GoaliathSpotterOnDemandView(session: session, busy: processing, onExercise: { index in await recordExercise(index) }, onFinish: { await finish() })
+                            GoaliathSpotterOnDemandView(session: session, title: workout.offering?.title ?? activity.title, details: workout.offering?.description ?? activity.details, api: live.api, hasOffering: booking != nil, onExit: { dismiss(); _Concurrency.Task { try? await live.refreshSchedule() } })
+                                .id(session.id)
+                                .toolbar(.hidden, for: .navigationBar)
+                                .interactiveDismissDisabled()
                         } else { independentSession(session) }
                     } else { introduction(workout) }
                 } else {
@@ -64,9 +67,12 @@ struct GoaliathSpotterSessionView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .goaliathRealtimeDidChange)) { notice in
             let domains = notice.userInfo?["domains"] as? Set<String> ?? []
-            if !processing && !domains.isDisjoint(with: ["spotter", "app"]) { revision += 1 }
+            if !processing && !isPlayingOnDemand && !domains.isDisjoint(with: ["spotter", "app"]) { revision += 1 }
         }
         .task(id: revision) { await reload() }
+    }
+    private var isPlayingOnDemand: Bool {
+        session?.kind == .onDemand && session?.status == "active" && !(session?.exercisePlan.isEmpty ?? true)
     }
     private func recommendation(_ w: SpotterWorkoutEnvelope) -> some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -133,7 +139,7 @@ struct GoaliathSpotterSessionView: View {
         guard !live.isPreviewMode else { problem = "Spotter requires a backend session."; return }
         do {
             let result: SpotterWorkoutEnvelope = try await live.api.request("v1/spotter/workout/\(activity.id)")
-            guard !_Concurrency.Task<Never, Never>.isCancelled, !processing else { return }
+            guard !_Concurrency.Task<Never, Never>.isCancelled, !processing, !isPlayingOnDemand else { return }
             workout = result; session = result.session; booking = result.booking
             completed = result.activity.status == .completed
             ended = result.activity.status == .cancelled || result.activity.status == .skipped
@@ -174,51 +180,3 @@ struct GoaliathSpotterSessionView: View {
     }
 }
 
-/// Index is derived from persisted progress; never advance until the API acknowledges it.
-struct GoaliathSpotterOnDemandView: View {
-    let session: SpotterWorkoutSession
-    let busy: Bool
-    let onExercise: (Int) async -> Void
-    let onFinish: () async -> Void
-    @State private var player: AVPlayer?
-    @State private var isPaused = false
-    @Environment(\.scenePhase) private var scenePhase
-    private var nextIndex: Int? { session.exercisePlan.indices.first { !session.completedIndices.contains($0) } }
-    var body: some View {
-        VStack(spacing: 16) {
-            ProgressView(value: Double(session.completedIndices.count), total: Double(max(1, session.exercisePlan.count))).tint(.green)
-            if let index = nextIndex {
-                let exercise = session.exercisePlan[index]
-                Text("Exercise \(index + 1) of \(session.exercisePlan.count)").font(.caption.bold())
-                Text(exercise.name).font(.title2.bold())
-                Text("\(exercise.durationSeconds / 60)m \(exercise.durationSeconds % 60)s").foregroundStyle(.secondary)
-                if let player { VideoPlayer(player: player).frame(height: 280) }
-                else { ContentUnavailableView("Follow exercise instructions", systemImage: "figure.strengthtraining.traditional") }
-                Text(exercise.instructions ?? "").frame(maxWidth: .infinity, alignment: .leading)
-                HStack {
-                    Button(isPaused ? "Resume" : "Pause") { isPaused.toggle(); if isPaused { player?.pause() } else { player?.play() } }.disabled(player == nil)
-                    Button("Repeat") { prepare() }.disabled(player == nil)
-                    Spacer()
-                    Button("Exercise completed") { _Concurrency.Task { await onExercise(index) } }.buttonStyle(.borderedProminent).disabled(busy)
-                }
-            } else {
-                Label("All exercises completed", systemImage: "checkmark.circle.fill").font(.title2)
-                Button("Finish workout") { _Concurrency.Task { await onFinish() } }.buttonStyle(.borderedProminent).disabled(busy)
-            }
-            Spacer()
-        }.padding(20)
-        .onAppear { prepare() }
-        .onChange(of: nextIndex) { _, _ in prepare() }
-        .onDisappear { player?.pause(); player = nil }
-        .onChange(of: scenePhase) { _, phase in if phase != .active { player?.pause(); isPaused = true } }
-        .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { notice in
-            guard let index = nextIndex, !busy, let item = notice.object as? AVPlayerItem, item === player?.currentItem else { return }
-            _Concurrency.Task { await onExercise(index) }
-        }
-    }
-    private func prepare() {
-        player?.pause(); player = nil; isPaused = false
-        guard let index = nextIndex, let raw = session.exercisePlan[index].videoURL, let url = URL(string: raw), url.scheme == "https" else { return }
-        player = AVPlayer(url: url); player?.play()
-    }
-}

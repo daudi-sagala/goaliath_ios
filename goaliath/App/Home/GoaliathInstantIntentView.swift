@@ -33,9 +33,6 @@ struct GoaliathInstantIntentView: View {
     @State private var showRequest = false
     @State private var requestTitle = ""
     @State private var error: String?
-    @State private var connectionPending: GoaliathInstantMatch?
-    @State private var connecting = false
-    @State private var requested: Set<String> = []
     @State private var viewer: String?
     private let ink = Color(hex: "263B55")
     private let accent = Color(hex: "526FA5")
@@ -51,7 +48,7 @@ struct GoaliathInstantIntentView: View {
                     TextField("Anything you need or want…", text: $query, axis: .vertical)
                         .lineLimit(2...4).focused($editing).padding()
                         .foregroundStyle(ink)
-                        .disabled(busy || connecting)
+                        .disabled(busy)
                         .background(.white, in: RoundedRectangle(cornerRadius: 18))
                         .accessibilityLabel("What are you looking for?")
                     HStack {
@@ -63,7 +60,7 @@ struct GoaliathInstantIntentView: View {
                     Button { _Concurrency.Task { await search() } } label: {
                         HStack { if busy { ProgressView().tint(.white) } else { Image(systemName: "sparkle.magnifyingglass") }; Text(busy ? "Discovering…" : "Discover my networks") }
                             .font(.headline).frame(maxWidth: .infinity).padding()
-                    }.buttonStyle(.borderedProminent).disabled(!valid || busy || connecting)
+                    }.buttonStyle(.borderedProminent).disabled(!valid || busy)
                     if let error { Label(error, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.red) }
                     if live.isPreviewMode { Text("Sign in to search real networks. Preview data is not searchable.").font(.footnote) }
                     if let result, searchedText == clean {
@@ -82,7 +79,7 @@ struct GoaliathInstantIntentView: View {
                             }
                         }
                     }
-                    if valid && !busy && !connecting {
+                    if valid && !busy {
                         Button {
                             requestTitle = clean; showRequest = true; editing = false
                         } label: { Label("Ask my network instead", systemImage: "person.2.badge.plus").frame(maxWidth: .infinity) }
@@ -94,21 +91,18 @@ struct GoaliathInstantIntentView: View {
             .scrollDismissesKeyboard(.interactively)
             .background(Color(hex: "EDF6F9").ignoresSafeArea())
             .navigationTitle("Discover").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.disabled(busy || connecting || requestBusy) } }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.disabled(busy || requestBusy) } }
             .navigationDestination(isPresented: $showRequest) {
                 GoaliathTimelineDetailsView(option: .request, busy: $requestBusy, onDone: { showRequest = false }, initialTitle: requestTitle)
             }
-            .confirmationDialog("Request a connection?", isPresented: Binding(get: { connectionPending != nil }, set: { if !$0 { connectionPending = nil } }), titleVisibility: .visible, presenting: connectionPending) { match in
-                Button("Send connection request") { connectionPending = nil; _Concurrency.Task { await connect(match) } }
-                Button("Cancel", role: .cancel) { connectionPending = nil }
-            } message: { match in Text("Send a connection request to \(match.owner.displayName). This does not send a message or share your search.") }
+
         }
         .tint(accent)
         .preferredColorScheme(.light)
-        .interactiveDismissDisabled(busy || connecting || requestBusy)
+        .interactiveDismissDisabled(busy || requestBusy)
         .onAppear { if viewer == nil { viewer = live.profile?.userId } }
         .onChange(of: live.profile?.userId) { _, current in
-            if current != viewer { query = ""; searchedText = ""; result = nil; activeIntent = nil; activeText = ""; requested = []; dismiss() }
+            if current != viewer { query = ""; searchedText = ""; result = nil; activeIntent = nil; activeText = ""; dismiss() }
         }
         .onChange(of: query) { _, _ in error = nil }
     }
@@ -130,16 +124,15 @@ struct GoaliathInstantIntentView: View {
                     ForEach(Array(match.reasons.enumerated()), id: \.offset) { item in
                         Label(item.element, systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
                     }
-                    Button(requested.contains(match.owner.id) ? "Connection requested" : "Request connection") { connectionPending = match }
-                        .buttonStyle(.bordered).disabled(connecting || busy || requested.contains(match.owner.id))
+                    GoaliathAddToNetworkButton(memberID: match.owner.id).disabled(busy)
                 }.padding().frame(maxWidth: .infinity, alignment: .leading).background(.white, in: RoundedRectangle(cornerRadius: 18))
             }
         }
-        Button("Refresh matches") { _Concurrency.Task { await search() } }.disabled(busy || connecting)
+        Button("Refresh matches") { _Concurrency.Task { await search() } }.disabled(busy)
     }
 
     @MainActor private func search() async {
-        guard valid, !busy, !connecting, let viewer else { return }
+        guard valid, !busy, let viewer else { return }
         let text = clean
         editing = false; busy = true; error = nil
         defer { busy = false }
@@ -162,14 +155,4 @@ struct GoaliathInstantIntentView: View {
         catch { if viewer == live.profile?.userId, clean == text { self.error = error.localizedDescription } }
     }
 
-    @MainActor private func connect(_ match: GoaliathInstantMatch) async {
-        guard !connecting, !busy, let viewer, viewer == live.profile?.userId else { return }
-        connecting = true; error = nil
-        defer { connecting = false }
-        do {
-            try await live.instantIntentConnect(memberID: match.owner.id, expectedViewer: viewer)
-            if viewer == live.profile?.userId { requested.insert(match.owner.id) }
-        } catch is CancellationError { }
-        catch { if viewer == live.profile?.userId { self.error = error.localizedDescription } }
-    }
 }

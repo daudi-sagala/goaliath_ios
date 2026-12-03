@@ -8,6 +8,7 @@ struct GoaliathPinnedActivityDetailView: View {
     var onOpenActivity: ((GoaliathScheduleActivity) -> Void)? = nil
     var canUpdateStatus: Bool = true
     var onEditActivity: ((String, String, Date, Date?, String) -> Void)? = nil
+    var isPinnedPresentation = true
     @State private var showEdit = false
     @State private var showSpotter = false
 
@@ -22,7 +23,7 @@ struct GoaliathPinnedActivityDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack {
-                        Label("PINNED ACTIVITY", systemImage: "pin.fill")
+                        Label(isPinnedPresentation ? "PINNED ACTIVITY" : "SCHEDULED ACTIVITY", systemImage: isPinnedPresentation ? "pin.fill" : "calendar")
                             .font(.system(size: 12, weight: .heavy, design: .rounded))
                             .foregroundStyle(green)
                         Spacer()
@@ -42,7 +43,7 @@ struct GoaliathPinnedActivityDetailView: View {
                     if let endsAt = activity.endsAt {
                         Label("Ends \(endsAt.formatted(date: .omitted, time: .shortened))", systemImage: "clock")
                     } else {
-                        Label("No end time · pin lasts up to 60 minutes", systemImage: "clock")
+                        Label(isPinnedPresentation ? "No end time · pin lasts up to 60 minutes" : "No end time", systemImage: "clock")
                     }
                     if let location = activity.location, !location.isEmpty {
                         Label(location, systemImage: "mappin")
@@ -96,7 +97,7 @@ struct GoaliathPinnedActivityDetailView: View {
                             onChangeStatus(.cancelled)
                         }
                     } else {
-                        Text("This activity is no longer pinned.")
+                        Text(isPinnedPresentation ? "This activity is no longer pinned." : "This activity has ended.")
                             .foregroundStyle(.secondary)
                     }
                 }

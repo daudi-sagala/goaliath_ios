@@ -90,7 +90,7 @@ enum TimelineVisibilityScope: String, CaseIterable, Codable, Sendable, Identifia
     var subtitle: String {
         switch self {
         case .privateOnly: return "Only you"
-        case .connections: return "Your connections"
+        case .connections: return "Accepted connections and eligible members sharing public goals"
         case .localArea: return "Members in your profile neighborhood or area"
         case .city: return "Members in your profile city"
         case .everyone: return "All Goaliath members"
@@ -125,7 +125,7 @@ enum TimelineVisibilityScope: String, CaseIterable, Codable, Sendable, Identifia
         let trimmed = area?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         switch self {
         case .privateOnly: return "Only you can see this entry."
-        case .connections: return "Visible to your Goaliath connections once published."
+        case .connections: return "Visible to accepted connections and eligible members who share active public goals. Your audience can change as your goals and network change."
         case .localArea:
             return trimmed.isEmpty
                 ? "Visible to members in your profile city and local area."

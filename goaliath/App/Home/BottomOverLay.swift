@@ -18,6 +18,7 @@ struct BottomOverLay: View {
     let currentPage: Int
     let pageCount: Int
     let slideDirection: TileSlideDirection
+    var fixedCount: Int = 0
 
     let onPrevious: () -> Void
     let onNext: () -> Void
@@ -26,7 +27,7 @@ struct BottomOverLay: View {
     private let background = Color(hex: "EDF6F9")
 
     private var groupID: String {
-        cardData
+        cardData.dropFirst(fixedCount)
             .map(\.cardDataId)
             .joined(separator: "-")
     }
@@ -59,38 +60,34 @@ struct BottomOverLay: View {
 
             // MARK: Five sliding card tiles
 
-            ZStack {
-
+            GeometryReader { geometry in
+                let count = min(5, cardData.count)
+                let fixed = min(fixedCount, count)
+                let rotating = count - fixed
+                // Keep the original five-tile sizing, even when discovery is sparse.
+                let width = max(0, (geometry.size.width - 24) / 5)
                 HStack(spacing: 6) {
-
-                    ForEach(
-                        Array(cardData.prefix(5)),
-                        id: \.cardDataId
-                    ) { card in
-
-                        BottomTileItemView(
-                            card: card,
-                            isSelected:
-                                selectedCard.cardDataId == card.cardDataId
-                        ) {
-                            withAnimation(
-                                .spring(
-                                    response: 0.35,
-                                    dampingFraction: 0.8
-                                )
-                            ) {
-                                selectedCard = card
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
+                    ForEach(Array(cardData.prefix(fixed)), id: \.cardDataId) { card in
+                        tile(card).frame(width: width)
                     }
+                    if rotating > 0 {
+                        ZStack(alignment: .leading) {
+                            HStack(spacing: 6) {
+                                ForEach(Array(cardData.dropFirst(fixed).prefix(rotating)), id: \.cardDataId) { card in
+                                    tile(card).frame(width: width)
+                                }
+                            }
+                            .id(groupID)
+                            .transition(slideTransition)
+                        }
+                        .frame(width: width * CGFloat(rotating) + 6 * CGFloat(max(0, rotating - 1)))
+                        .clipped()
+                    }
+                    Spacer(minLength: 0)
                 }
-                .id(groupID)
-                .transition(slideTransition)
+                .frame(maxHeight: .infinity, alignment: .center)
             }
-            .frame(maxWidth: .infinity)
             .frame(height: 80)
-            .clipped()
 
             // MARK: Next arrow
 
@@ -103,6 +100,12 @@ struct BottomOverLay: View {
         .padding(.horizontal, 10)
         .padding(.top, 8)
         .background(background)
+    }
+
+    private func tile(_ card: CardData) -> some View {
+        BottomTileItemView(card: card, isSelected: selectedCard.cardDataId == card.cardDataId) {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { selectedCard = card }
+        }
     }
 
     // MARK: - Compact Navigation Arrow
@@ -173,6 +176,9 @@ struct BottomTileItemView: View {
     private var tileImageType: TileImageType {
 
         switch card.cardDataTypeId {
+
+        case "designYourDay":
+            return .icon("calendar.badge.clock", accent)
 
         case "goalResolution":
             return .icon("target", .green)

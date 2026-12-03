@@ -229,10 +229,10 @@ struct GoaliathSpotterLiveView: View {
     }
     private func reloadMessages() async {
         if let result: SpotterMessagesEnvelope = try? await api.request("v1/spotter/live/\(offering.id)/messages"),
-           !(_Concurrency.Task.isCancelled) { messages = result.messages }
+           !(_Concurrency.Task<Never, Never>.isCancelled) { messages = result.messages }
     }
     private func pollMessages() async {
-        while !_Concurrency.Task.isCancelled {
+        while !_Concurrency.Task<Never, Never>.isCancelled {
             do {
                 let result: SpotterMessagesEnvelope = try await api.request(
                     "v1/spotter/live/\(offering.id)/messages")

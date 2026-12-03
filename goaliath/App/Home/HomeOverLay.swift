@@ -20,24 +20,28 @@ struct HomeOverLay: View {
 
     // Pinned activity support supplied by the current HomeView.
     var pinnedActivity: GoaliathScheduleActivity? = nil
+    var plannerPinned = false
     var now: Date = Date()
     var onPinnedTap: ((GoaliathScheduleActivity) -> Void)? = nil
+    var onOpenPlanner: (() -> Void)? = nil
     /// Fired on an actual user tap, not on automatic selection or feed refresh.
     var onDiscoverySelect: ((CardData) -> Void)? = nil
     @EnvironmentObject private var live: GoaliathLiveStore
     @State private var showSchedule = false
+    @State private var openPlannerAfterSchedule = false
 
     private var cardsForBottomRow: [CardData] {
-        guard let pinnedActivity else { return Array(cardData.prefix(5)) }
-        let pinned = GoaliathPinnedCardAdapter.makeCard(from: pinnedActivity, at: now)
-        // HomeView already passes four rotating discovery cards when pinned.
-        // De-duplicate by ID as a defensive precaution.
-        let others = cardData.filter {
-            $0.cardDataId != pinned.cardDataId &&
-            $0.cardDataId != pinnedActivity.id &&
-            $0.cardDataType.activity?.activityId != pinnedActivity.id
+        var fixed: [CardData] = plannerPinned ? [GoaliathDesignYourDayCard.card] : []
+        if let pinnedActivity { fixed.append(GoaliathPinnedCardAdapter.makeCard(from: pinnedActivity, at: now)) }
+        let ids = Set(fixed.map(\.cardDataId))
+        let others = cardData.filter { card in
+            guard !ids.contains(card.cardDataId) else { return false }
+            if let pinnedActivity {
+                return card.cardDataId != pinnedActivity.id && card.cardDataType.activity?.activityId != pinnedActivity.id
+            }
+            return true
         }
-        return [pinned] + Array(others.prefix(4))
+        return fixed + Array(others.prefix(5 - fixed.count))
     }
 
     /// Tapping the synthetic first card opens the real pinned-activity sheet,
@@ -78,11 +82,14 @@ struct HomeOverLay: View {
                 currentPage: currentPage,
                 pageCount: pageCount,
                 slideDirection: slideDirection,
+                fixedCount: (plannerPinned ? 1 : 0) + (pinnedActivity == nil ? 0 : 1),
                 onPrevious: onPrevious,
                 onNext: onNext
             )
         }
-        .sheet(isPresented: $showSchedule) {
+        .sheet(isPresented: $showSchedule, onDismiss: {
+            if openPlannerAfterSchedule { openPlannerAfterSchedule = false; onOpenPlanner?() }
+        }) {
             GoaliathSavedTimelineView(activities: live.schedule, onSetStatus: { item,status in
                 _Concurrency.Task { @MainActor in
                     do { try await live.setActivityStatus(item, to: status) }
@@ -96,6 +103,8 @@ struct HomeOverLay: View {
                 }
             }, onStopSharing: { activity in
                 try await live.stopSharingActivity(id: activity.id)
+            }, onOpenPlanner: live.isPreviewMode || onOpenPlanner == nil ? nil : {
+                openPlannerAfterSchedule = true; showSchedule = false
             })
         }
     }

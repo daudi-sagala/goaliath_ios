@@ -37,6 +37,18 @@ struct SpotterExercise: Codable, Hashable {
     let durationSeconds: Int
     let videoURL: String?
     let instructions: String?
+    let imageURL: String?
+    let catalogExerciseId: String?
+    let sets: Int?
+    let reps: Int?
+    let distanceMeters: Double?
+    let restSeconds: Int?
+    let minDuration: Double?
+    let tracksSteps: Bool?
+    let targetSteps: Int?
+    let exerciseCategory: String?
+    let equipment: [String]?
+    let isWorkoutBreak: Bool?
 }
 
 struct SpotterOffering: Codable, Identifiable, Hashable {
@@ -117,6 +129,7 @@ struct SpotterWorkoutSession: Decodable, Identifiable {
     let status: String
     let exercisePlan: [SpotterExercise]
     let completedIndices: [Int]
+    let skippedIndices: [Int]?
     let exerciseResults: [SpotterRecordedExercise]?
     let startedAt: Date
     let endedAt: Date?
@@ -142,4 +155,12 @@ struct SpotterAttendanceEnvelope: Decodable { let attendance: [SpotterAttendance
 
 struct SpotterReserveRecommendation: Encodable { let offeringId: String; let activityId: String }
 
-struct SpotterRecordedExercise: Decodable { let index: Int; let completedAt: Date }
+struct SpotterRecordedExercise: Decodable {
+    let index: Int
+    let completedAt: Date
+    let outcome: String?
+    let steps: Int?
+    let distanceMeters: Double?
+    let floorsAscended: Int?
+    let floorsDescended: Int?
+}

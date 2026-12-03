@@ -1,7 +1,7 @@
 import SwiftUI
 import Combine
 
-/// HomeView with one stable activity pin and four rotating discovery cards.
+/// Home with a daily planner pin, optional activity pin, and rotating discovery cards.
 struct HomeView: View {
     var geometry: GeometryProxy
     var cardData: [CardData] = []
@@ -25,6 +25,8 @@ struct HomeView: View {
     @State private var now = Date()
     @State private var scheduleError: String?
 
+    @State private var showDesignDay = false
+    @State private var planningRevision = 0
     @State private var showMenu = false
     @State private var showSignOutConfirmation = false
     @State private var showGoals = false
@@ -75,19 +77,31 @@ struct HomeView: View {
 
     private var goalResolutionIsDue: Bool { !goalResolutionCards.isEmpty }
 
+    private var plannerPinned: Bool {
+        // Read revision so explicit progress changes invalidate this derived state.
+        _ = planningRevision
+        guard let viewer = live.profile?.userId, !live.isPreviewMode else { return false }
+        return GoaliathDayPlanningPolicy.isDue(viewer: viewer, now: now)
+    }
+
+    private var plannerCards: [CardData] {
+        guard let viewer = live.profile?.userId, !viewer.isEmpty, !live.isPreviewMode else { return [] }
+        return [GoaliathDesignYourDayCard.card]
+    }
+
     private var allowedCards: [CardData] {
-        goalResolutionCards + live.nudges.map(\.card) + GoaliathCardOwnerPolicy.filter(cardData, userId: live.profile?.userId ?? "")
+        (plannerPinned ? plannerCards : []) + goalResolutionCards + live.nudges.map(\.card) + GoaliathCardOwnerPolicy.filter(cardData, userId: live.profile?.userId ?? "") + (plannerPinned ? [] : plannerCards)
     }
 
     private var rotatingPool: [CardData] {
-        guard let pinnedActivity else { return allowedCards }
-        return allowedCards.filter { card in
-            card.cardDataId != pinnedActivity.id &&
-            card.cardDataType.activity?.activityId != pinnedActivity.id
+        allowedCards.filter { card in
+            if plannerPinned && card.cardDataId == GoaliathDesignYourDayCard.id { return false }
+            guard let pinnedActivity else { return true }
+            return card.cardDataId != pinnedActivity.id && card.cardDataType.activity?.activityId != pinnedActivity.id
         }
     }
 
-    private var discoverySlotCount: Int { pinnedActivity == nil ? 5 : 4 }
+    private var discoverySlotCount: Int { 5 - (plannerPinned ? 1 : 0) - (pinnedActivity == nil ? 0 : 1) }
     private var groupCount: Int {
         max(1, (rotatingPool.count + discoverySlotCount - 1) / discoverySlotCount)
     }
@@ -135,7 +149,7 @@ struct HomeView: View {
         reconcilePin(at: Date())
     }
 
-    private func changeCardGroup(_ direction: TileSlideDirection) {
+    private func changeCardGroup(_ direction: TileSlideDirection, preserveSelection: Bool = false) {
         guard !rotatingPool.isEmpty, groupCount > 1 else { return }
         let step = direction == .next ? 1 : -1
         let next = (cardGroupIndex + step + groupCount) % groupCount
@@ -143,7 +157,7 @@ struct HomeView: View {
         withAnimation(.easeInOut(duration: 0.4)) {
             slideDirection = direction
             cardGroupIndex = next
-            if let first = visibleCards.first { selectedCard = first }
+            if !preserveSelection, let first = visibleCards.first { selectedCard = first }
         }
     }
 
@@ -292,7 +306,9 @@ struct HomeView: View {
                         _Concurrency.Task { await handleCommentAction(action) }
                     },
                     onSubmitForm: { response in try await live.submitQuestionnaire(response) },
-                    onFinishGoalResolution: { finishGoalResolutionCard() })
+                    onFinishGoalResolution: { finishGoalResolutionCard() },
+                    onOpenDesignDay: { showDesignDay = true },
+                    designDayRevision: planningRevision)
                 HomeOverLay(
                     geometry: geometry,
                     showMenu: $showMenu,
@@ -305,8 +321,10 @@ struct HomeView: View {
                     onPrevious: { changeCardGroup(.previous) },
                     onNext: { changeCardGroup(.next) },
                     pinnedActivity: pinnedActivity,
+                    plannerPinned: plannerPinned,
                     now: now,
                     onPinnedTap: { openedPinnedActivity = $0 },
+                    onOpenPlanner: { showDesignDay = true },
                     onDiscoverySelect: { card in
                         // Only an explicit user tap acknowledges an unread response.
                         // Automatic initial selection or feed refresh must not consume it.
@@ -359,7 +377,24 @@ struct HomeView: View {
             now = Date()
             reloadLocalSchedule()
             reconcilePin(at: now)
-            if selectedCard.cardDataId.isEmpty, let first = allowedCards.first { selectedCard = first }
+            if plannerPinned && !hasSelectedCard { selectedCard = GoaliathDesignYourDayCard.card }
+            else if selectedCard.cardDataId.isEmpty, let first = allowedCards.first { selectedCard = first }
+        }
+        .onChange(of: plannerPinned) { _, due in
+            cardGroupIndex = 0
+            if due && !hasSelectedCard { selectedCard = GoaliathDesignYourDayCard.card }
+            else if !due && selectedCard.cardDataId == GoaliathDesignYourDayCard.id {
+                selectedCard = rotatingPool.first(where: { $0.cardDataId != GoaliathDesignYourDayCard.id }) ?? GoaliathDesignYourDayCard.card
+            } else if let index = rotatingPool.firstIndex(where: { $0.cardDataId == selectedCard.cardDataId }) {
+                cardGroupIndex = index / discoverySlotCount
+            }
+        }
+        .fullScreenCover(isPresented: $showDesignDay, onDismiss: {
+            planningRevision += 1; now = Date()
+        }) {
+            if let viewer = live.profile?.userId {
+                GoaliathDesignYourDayView(viewer: viewer, onProgressChanged: { planningRevision += 1; now = Date() })
+            }
         }
         .onReceive(live.$conversations) { items in
             if !live.isPreviewMode { demoChats.applySnapshot(items) }
@@ -375,8 +410,9 @@ struct HomeView: View {
             }
         }
         .onReceive(live.$nudges) { fresh in
+            if selectedCard.cardDataTypeId == GoaliathDesignYourDayCard.type { return }
             if selectedCard.cardDataTypeId == GoaliathGoalResolutionCard.type, !goalResolutionCards.isEmpty { return }
-            if !hasSelectedCard, let first = (goalResolutionCards + fresh.map(\.card)).first {
+            if !hasSelectedCard, let first = ((plannerPinned ? plannerCards : []) + goalResolutionCards + fresh.map(\.card)).first {
                 selectedCard = first
                 cardGroupIndex = 0
             } else if let same = fresh.first(where: { "nudge:\($0.id)" == selectedCard.cardDataId }) {
@@ -394,7 +430,7 @@ struct HomeView: View {
                 cardGroupIndex = 0
                 return
             }
-            let eligible = goalResolutionCards + live.nudges.map(\.card) + GoaliathCardOwnerPolicy.filter(refreshed, userId: viewer)
+            let eligible = (plannerPinned ? plannerCards : []) + goalResolutionCards + live.nudges.map(\.card) + GoaliathCardOwnerPolicy.filter(refreshed, userId: viewer) + (plannerPinned ? [] : plannerCards)
             if let newer = eligible.first(where: { $0.cardDataId == selectedCard.cardDataId }) {
                 selectedCard = newer
             } else if openedOwnerResponseID == selectedCard.cardDataId,
@@ -424,7 +460,11 @@ struct HomeView: View {
             now = latest
             reconcilePin(at: latest)
             guard !showMenu, !showGoals, activeMenuDestination == nil,
-                  openedPinnedActivity == nil, scenePhase == .active else { return }
+                  openedPinnedActivity == nil, !showDesignDay, scenePhase == .active else { return }
+            if selectedCard.cardDataTypeId == GoaliathDesignYourDayCard.type && plannerPinned {
+                changeCardGroup(.next, preserveSelection: true)
+                return
+            }
             if selectedCard.cardDataTypeId == GoaliathGoalResolutionCard.type {
                 if goalResolutionCards.isEmpty {
                     selectedCard = allowedCards.first ?? GoaliathLiveEmptyCard.placeholder
@@ -489,6 +529,7 @@ struct HomeView: View {
                     case .profile:
                         if let profile=live.profile { UserProfileView(profile: profile) }
                         else { ProgressView() }
+                    case .network: GoaliathMyNetworkView()
                     case .chats: ChatView(store: demoChats)
                     case .contributions: MyContributionsView(contributions: live.contributions)
                     case .support: ContactSupportView(store: demoChats)

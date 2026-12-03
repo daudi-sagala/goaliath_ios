@@ -25,10 +25,12 @@ struct CardContentLayer: View {
     var onSubmitForm: ((FormResponse) async throws -> Void)? = nil
 
     var onFinishGoalResolution: (() -> Void)? = nil
+    var onOpenDesignDay: (() -> Void)? = nil
+    var designDayRevision = 0
 
     private let customCardTypes: Set<String> = [
         "post", "message", "gift", "userStatus", "suggestedMeal",
-        "workout", "task", "activity", "nudge", "goalResolution"
+        "workout", "task", "activity", "nudge", "goalResolution", "designYourDay"
     ]
 
     var body: some View {
@@ -41,6 +43,9 @@ struct CardContentLayer: View {
                         CardHero(card: selectedCard)
                     }
                     detailView
+                    if let memberId = connectionMemberID, memberId != currentUserId, !currentUserId.isEmpty {
+                        GoaliathAddToNetworkButton(memberID: memberId)
+                    }
                 }
             }
             .id(selectedCard.cardDataId)
@@ -52,6 +57,15 @@ struct CardContentLayer: View {
         }
         .frame(width: geometry.size.width, height: geometry.size.height)
         .background(CardPalette.background)
+    }
+
+    private var connectionMemberID: String? {
+        switch selectedCard.cardDataTypeId {
+        case "post": return selectedCard.cardDataType.post?.posterId
+        case "userStatus": return selectedCard.cardDataType.userStatus?.userId
+        case "suggestedMeal", "workout", "task", "activity": return selectedCard.ownerId
+        default: return nil
+        }
     }
 
     @ViewBuilder
@@ -86,6 +100,8 @@ struct CardContentLayer: View {
             if let nudge = selectedCard.cardDataType.nudge {
                 GoaliathOpportunityNudgeView(nudge: nudge)
             } else { MissingCardPayload() }
+        case "designYourDay":
+            GoaliathDesignYourDayCardView(onOpen: { onOpenDesignDay?() }).id(designDayRevision)
         case "goalResolution":
             GoaliathGoalResolutionCardView(onFinished: onFinishGoalResolution)
         case "formData":

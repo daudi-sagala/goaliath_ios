@@ -110,6 +110,7 @@ struct GoaliathSavedTimelineView: View {
     var onSetStatus: ((GoaliathScheduleActivity, TimelineScheduleStatus) -> Void)? = nil
     var onEditActivity: ((GoaliathScheduleActivity, String, String, Date, Date?, String) -> Void)? = nil
     var onStopSharing: ((GoaliathScheduleActivity) async throws -> Void)? = nil
+    var onOpenPlanner: (() -> Void)? = nil
     @State private var sharingToStop: GoaliathScheduleActivity?
     @State private var stoppingShare = false
     @State private var editingActivity: GoaliathScheduleActivity?
@@ -158,6 +159,12 @@ struct GoaliathSavedTimelineView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    if let onOpenPlanner {
+                        Button(action: onOpenPlanner) {
+                            Label("Design Your Day", systemImage: "calendar.badge.clock")
+                                .font(.headline).frame(maxWidth: .infinity)
+                        }.buttonStyle(.borderedProminent).tint(navy)
+                    }
                     dateSelector
                     progressPanel
                     statusPicker

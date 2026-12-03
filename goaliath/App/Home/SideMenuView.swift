@@ -2,6 +2,7 @@ import SwiftUI
 
 enum GoaliathMenuDestination: String, Identifiable {
     case profile
+    case network
     case chats
     case contributions
     case support
@@ -29,6 +30,7 @@ struct SideMenuView: View {
                 .padding(.bottom, 18)
 
             menuButton("My Profile", icon: "person.crop.circle", destination: .profile)
+            menuButton("My Network", icon: "person.2.fill", destination: .network)
             if let onOpenGoals {
                 menuRow("Goals & Resolutions", icon: "target", action: onOpenGoals)
             }

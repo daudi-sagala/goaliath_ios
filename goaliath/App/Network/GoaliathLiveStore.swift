@@ -280,6 +280,34 @@ final class GoaliathLiveStore: ObservableObject {
         if !schedule.contains(where: { $0.id == item.id }) { schedule.append(item) }
         reconcileComposer(session.epoch)
     }
+    /// Fetch the selected civil day, not the limited bootstrap schedule snapshot.
+    func designDayActivities(day: Date, expectedViewer: String) async throws -> [GoaliathScheduleActivity] {
+        let session = try await composerSession()
+        guard expectedViewer == session.viewer,
+              let interval = Calendar.current.dateInterval(of: .day, for: day) else { throw CancellationError() }
+        let formatter = ISO8601DateFormatter()
+        var components = URLComponents()
+        components.path = "v1/timeline"
+        components.queryItems = [URLQueryItem(name: "from", value: formatter.string(from: interval.start)),
+                                 URLQueryItem(name: "to", value: formatter.string(from: interval.end))]
+        guard let path = components.string else { throw CancellationError() }
+        let response: LiveActivitiesEnvelope = try await session.api.request(path)
+        try checkComposerSession(session.epoch, session.viewer)
+        return response.activities.map(\.activity)
+    }
+
+    /// Same timeline endpoint as Add to Timeline; return the committed record immediately.
+    func designDayCreate(_ body: GoaliathComposerScheduleInput, expectedViewer: String) async throws -> GoaliathScheduleActivity {
+        let session = try await composerSession()
+        guard expectedViewer == session.viewer else { throw CancellationError() }
+        let response: LiveCreatedActivity = try await session.api.request("v1/timeline", method: "POST", body: body)
+        try checkComposerSession(session.epoch, session.viewer)
+        let item = response.activity.activity
+        if !schedule.contains(where: { $0.id == item.id }) { schedule.append(item) }
+        reconcileComposer(session.epoch)
+        return item
+    }
+
     func composerBookSpotter(_ body: SpotterBookRequest, key: String) async throws -> SpotterBookResponse {
         let session = try await composerSession()
         let response: SpotterBookResponse = try await session.api.request("v1/spotter/book", method: "POST", body: body, idempotencyKey: key)
@@ -589,6 +617,58 @@ final class GoaliathLiveStore: ObservableObject {
         let session = try await composerSession()
         guard session.viewer == expectedViewer else { throw CancellationError() }
         let _: GoaliathInstantConnectionResponse = try await session.api.request("v1/connections/request", method: "POST", body: ["memberId": memberID])
+        try checkComposerSession(session.epoch, session.viewer)
+        reconcileComposer(session.epoch)
+    }
+
+    func networkPage(mode: String, query: String = "", offset: Int = 0, expectedViewer: String) async throws -> GoaliathNetworkPage {
+        let session = try await composerSession()
+        guard session.viewer == expectedViewer else { throw CancellationError() }
+        var components = URLComponents()
+        components.path = "v1/network"
+        components.queryItems = [.init(name: "mode", value: mode), .init(name: "q", value: query), .init(name: "offset", value: String(offset))]
+        let result: GoaliathNetworkPage = try await session.api.request(components.string ?? "v1/network")
+        try checkComposerSession(session.epoch, session.viewer)
+        return result
+    }
+    func networkMember(id: String, expectedViewer: String) async throws -> GoaliathNetworkMember? {
+        let session = try await composerSession()
+        guard session.viewer == expectedViewer else { throw CancellationError() }
+        var components = URLComponents()
+        components.path = "v1/network/member"
+        components.queryItems = [.init(name: "memberId", value: id)]
+        let result: GoaliathNetworkMemberEnvelope = try await session.api.request(components.string ?? "v1/network/member")
+        try checkComposerSession(session.epoch, session.viewer)
+        return result.member
+    }
+    func changeNetworkConnection(id: String, action: GoaliathNetworkAction, expectedViewer: String) async throws -> GoaliathNetworkMutation {
+        let session = try await composerSession()
+        guard session.viewer == expectedViewer else { throw CancellationError() }
+        let result: GoaliathNetworkMutation
+        if action == .request {
+            result = try await session.api.request("v1/connections/request", method: "POST", body: ["memberId": id])
+        } else {
+            // Encode a single path component; never interpolate an unchecked route.
+            var allowed = CharacterSet.alphanumerics
+            allowed.insert(charactersIn: "-._~")
+            guard let encoded = id.addingPercentEncoding(withAllowedCharacters: allowed), id != ".", id != ".." else { throw CancellationError() }
+            result = try await session.api.request("v1/connections/\(encoded)/\(action.rawValue)", method: "POST")
+        }
+        try checkComposerSession(session.epoch, session.viewer)
+        reconcileComposer(session.epoch)
+        return result
+    }
+    func networkSettings(expectedViewer: String) async throws -> GoaliathNetworkSettings {
+        let session = try await composerSession()
+        guard session.viewer == expectedViewer else { throw CancellationError() }
+        let result: GoaliathNetworkSettings = try await session.api.request("v1/network/settings")
+        try checkComposerSession(session.epoch, session.viewer)
+        return result
+    }
+    func saveNetworkSettings(_ settings: GoaliathNetworkSettings, expectedViewer: String) async throws {
+        let session = try await composerSession()
+        guard session.viewer == expectedViewer else { throw CancellationError() }
+        let _: LiveProfileEnvelope = try await session.api.request("v1/profile", method: "PATCH", body: GoaliathNetworkPreferences(discoverable: settings.discoverable, visibility: settings.visibility, acceptsRequests: settings.acceptsRequests, goalNetworkEnabled: settings.goalNetworkEnabled))
         try checkComposerSession(session.epoch, session.viewer)
         reconcileComposer(session.epoch)
     }

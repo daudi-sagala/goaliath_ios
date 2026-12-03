@@ -143,7 +143,7 @@ struct GoaliathGoalPickerContent: View {
                 sharePublicly = false; _Concurrency.Task { await save() }
             }
             Button("Cancel", role: .cancel) { }
-        } message: { Text("Everyone is the default. You can keep goals private instead. This choice applies to every selected goal.") }
+        } message: { Text("Everyone is the default. You can keep goals private instead. Public active goals can connect you to other members if both enable goal networking. This choice applies to every selected goal.") }
         .task(id: live.profile?.userId) {
             counts = [:]
             countsUnavailable = false
@@ -245,7 +245,7 @@ struct GoaliathGoalPickerContent: View {
             if selectionCount > 0 {
                 Toggle("Share selected goals publicly", isOn: $sharePublicly)
                     .font(.subheadline).tint(accent).disabled(saving)
-                Text("Everyone is selected by default. You can keep goals private. The choice applies to every goal in this selection.")
+                Text("Everyone is selected by default. Private goals are never used for shared-goal networking. The choice applies to every goal in this selection.")
                     .font(.caption).foregroundStyle(muted)
                 if duplicate { Text("Remove goals that are already active or repeated in your selection.").font(.caption).foregroundStyle(.red) }
                 if selectionCount > remaining { Text("Your available slots changed. Deselect a goal to continue.").font(.caption).foregroundStyle(.red) }

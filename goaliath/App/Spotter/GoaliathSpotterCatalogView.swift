@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 /// Used from Add to Timeline: selecting an offering does not claim a seat.
 /// The seat is reserved in the authenticated, atomic /v1/spotter/book call.
