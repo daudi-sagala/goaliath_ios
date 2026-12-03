@@ -21,14 +21,15 @@ struct HomeOverLay: View {
     // Pinned activity support supplied by the current HomeView.
     var pinnedActivity: GoaliathScheduleActivity? = nil
     var plannerPinned = false
+    var plannerDay = Date()
     var now: Date = Date()
     var onPinnedTap: ((GoaliathScheduleActivity) -> Void)? = nil
-    var onOpenPlanner: (() -> Void)? = nil
+    var onOpenPlanner: ((Date) -> Void)? = nil
     /// Fired on an actual user tap, not on automatic selection or feed refresh.
     var onDiscoverySelect: ((CardData) -> Void)? = nil
     @EnvironmentObject private var live: GoaliathLiveStore
     @State private var showSchedule = false
-    @State private var openPlannerAfterSchedule = false
+    @State private var openPlannerAfterSchedule: Date?
 
     private var cardsForBottomRow: [CardData] {
         var fixed: [CardData] = plannerPinned ? [GoaliathDesignYourDayCard.card] : []
@@ -83,12 +84,13 @@ struct HomeOverLay: View {
                 pageCount: pageCount,
                 slideDirection: slideDirection,
                 fixedCount: (plannerPinned ? 1 : 0) + (pinnedActivity == nil ? 0 : 1),
+                plannerDay: plannerDay,
                 onPrevious: onPrevious,
                 onNext: onNext
             )
         }
         .sheet(isPresented: $showSchedule, onDismiss: {
-            if openPlannerAfterSchedule { openPlannerAfterSchedule = false; onOpenPlanner?() }
+            if let date = openPlannerAfterSchedule { openPlannerAfterSchedule = nil; onOpenPlanner?(date) }
         }) {
             GoaliathSavedTimelineView(activities: live.schedule, onSetStatus: { item,status in
                 _Concurrency.Task { @MainActor in
@@ -104,7 +106,7 @@ struct HomeOverLay: View {
             }, onStopSharing: { activity in
                 try await live.stopSharingActivity(id: activity.id)
             }, onOpenPlanner: live.isPreviewMode || onOpenPlanner == nil ? nil : {
-                openPlannerAfterSchedule = true; showSchedule = false
+                date in openPlannerAfterSchedule = date; showSchedule = false
             })
         }
     }

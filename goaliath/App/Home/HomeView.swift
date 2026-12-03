@@ -26,6 +26,8 @@ struct HomeView: View {
     @State private var scheduleError: String?
 
     @State private var showDesignDay = false
+    @State private var designDayDate = Date()
+    @State private var designDayChooseDate = false
     @State private var planningRevision = 0
     @State private var showMenu = false
     @State private var showSignOutConfirmation = false
@@ -77,11 +79,15 @@ struct HomeView: View {
 
     private var goalResolutionIsDue: Bool { !goalResolutionCards.isEmpty }
 
-    private var plannerPinned: Bool {
-        // Read revision so explicit progress changes invalidate this derived state.
+    private var plannerPrompt: GoaliathDayPlanningPolicy.Prompt {
         _ = planningRevision
-        guard let viewer = live.profile?.userId, !live.isPreviewMode else { return false }
-        return GoaliathDayPlanningPolicy.isDue(viewer: viewer, now: now)
+        return GoaliathDayPlanningPolicy.prompt(viewer: live.isPreviewMode ? "" : live.profile?.userId ?? "", now: now)
+    }
+    private var plannerPinned: Bool { plannerPrompt.pinned }
+    private func openDesignDay(_ date: Date, chooseDate: Bool = false) {
+        designDayDate = date
+        designDayChooseDate = chooseDate
+        showDesignDay = true
     }
 
     private var plannerCards: [CardData] {
@@ -307,8 +313,8 @@ struct HomeView: View {
                     },
                     onSubmitForm: { response in try await live.submitQuestionnaire(response) },
                     onFinishGoalResolution: { finishGoalResolutionCard() },
-                    onOpenDesignDay: { showDesignDay = true },
-                    designDayRevision: planningRevision)
+                    onOpenDesignDay: { openDesignDay($0, chooseDate: $1) },
+                    designDayRevision: planningRevision, designDayDate: plannerPrompt.day)
                 HomeOverLay(
                     geometry: geometry,
                     showMenu: $showMenu,
@@ -322,9 +328,10 @@ struct HomeView: View {
                     onNext: { changeCardGroup(.next) },
                     pinnedActivity: pinnedActivity,
                     plannerPinned: plannerPinned,
+                    plannerDay: plannerPrompt.day,
                     now: now,
                     onPinnedTap: { openedPinnedActivity = $0 },
-                    onOpenPlanner: { showDesignDay = true },
+                    onOpenPlanner: { openDesignDay($0) },
                     onDiscoverySelect: { card in
                         // Only an explicit user tap acknowledges an unread response.
                         // Automatic initial selection or feed refresh must not consume it.
@@ -380,6 +387,11 @@ struct HomeView: View {
             if plannerPinned && !hasSelectedCard { selectedCard = GoaliathDesignYourDayCard.card }
             else if selectedCard.cardDataId.isEmpty, let first = allowedCards.first { selectedCard = first }
         }
+        .task(id: "\(live.profile?.userId ?? "")|\(live.isPreviewMode)|\(scenePhase == .active)") {
+            if let viewer = live.profile?.userId, !live.isPreviewMode, scenePhase == .active {
+                await live.prefetchDesignDayExamples(expectedViewer: viewer)
+            }
+        }
         .onChange(of: plannerPinned) { _, due in
             cardGroupIndex = 0
             if due && !hasSelectedCard { selectedCard = GoaliathDesignYourDayCard.card }
@@ -393,7 +405,7 @@ struct HomeView: View {
             planningRevision += 1; now = Date()
         }) {
             if let viewer = live.profile?.userId {
-                GoaliathDesignYourDayView(viewer: viewer, onProgressChanged: { planningRevision += 1; now = Date() })
+                GoaliathDesignYourDayView(viewer: viewer, initialDay: designDayDate, chooseDate: designDayChooseDate, onProgressChanged: { planningRevision += 1; now = Date() })
             }
         }
         .onReceive(live.$conversations) { items in

@@ -9,10 +9,9 @@ struct GoaliathDayPlanningProgress: Codable, Equatable {
 
 enum GoaliathDayPlanningPolicy {
     static func hours(for day: Date, calendar: Calendar = .current) -> [Date] {
-        guard let interval = calendar.dateInterval(of: .day, for: day),
-              let first = calendar.date(bySettingHour: 5, minute: 0, second: 0, of: interval.start) else { return [] }
+        guard let interval = calendar.dateInterval(of: .day, for: day) else { return [] }
         var hours: [Date] = []
-        var hour = first
+        var hour = interval.start
         while hour < interval.end {
             hours.append(hour)
             guard let next = calendar.date(byAdding: .hour, value: 1, to: hour), next > hour else { break }
@@ -47,6 +46,18 @@ enum GoaliathDayPlanningPolicy {
         }
     }
 
+    /// Prefer the original 5 AM guided starting point, without hiding earlier hours.
+    /// Every real local hour remains selectable, including midnight and DST repeats.
+    static func initialHour(in hours: [Date], progress: GoaliathDayPlanningProgress,
+                            now: Date, calendar: Calendar = .current) -> Date? {
+        let daytime = hours.filter { calendar.component(.hour, from: $0) >= 5 }
+        return nextHour(in: daytime, progress: progress, now: now, calendar: calendar)
+            ?? nextHour(in: hours, progress: progress, now: now, calendar: calendar)
+            ?? daytime.first { !availableStarts(in: $0, now: now, calendar: calendar).isEmpty }
+            ?? hours.first { !availableStarts(in: $0, now: now, calendar: calendar).isEmpty }
+            ?? (hours.first.map { calendar.isDate($0, inSameDayAs: now) } == true ? hours.last : daytime.first ?? hours.first)
+    }
+
     static func key(viewer: String, day: Date, calendar: Calendar = .current) -> String {
         let parts = calendar.dateComponents([.era, .year, .month, .day], from: day)
         return "goaliath.designDay.v1.\(viewer).\(calendar.identifier).\(parts.era ?? 0).\(parts.year ?? 0).\(parts.month ?? 0).\(parts.day ?? 0)"
@@ -65,8 +76,35 @@ enum GoaliathDayPlanningPolicy {
         }
     }
 
+    struct Prompt: Equatable {
+        let day: Date
+        let pinned: Bool
+    }
+
+    /// Today has priority. Once it is ready (or has no remaining start times),
+    /// offer tomorrow as a rotating card; pin it in the evening from 6 PM.
+    /// Planning tomorrow never marks today ready, or vice versa.
+    static func prompt(now: Date, todayReady: Bool, tomorrowReady: Bool,
+                       calendar: Calendar = .current) -> Prompt {
+        let today = calendar.startOfDay(for: now)
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) ?? today
+        let hasRemainingTime = hours(for: today, calendar: calendar).contains {
+            !availableStarts(in: $0, now: now, calendar: calendar).isEmpty
+        }
+        if !todayReady && hasRemainingTime { return Prompt(day: today, pinned: true) }
+        if !tomorrowReady && tomorrow > today {
+            return Prompt(day: tomorrow, pinned: !hasRemainingTime || calendar.component(.hour, from: now) >= 18)
+        }
+        return Prompt(day: today, pinned: false)
+    }
+    static func prompt(viewer: String, now: Date, defaults: UserDefaults = .standard) -> Prompt {
+        let today = Calendar.current.startOfDay(for: now)
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: today) ?? today
+        guard !viewer.isEmpty else { return Prompt(day: today, pinned: false) }
+        return prompt(now: now, todayReady: load(viewer: viewer, day: today, defaults: defaults).ready,
+                      tomorrowReady: load(viewer: viewer, day: tomorrow, defaults: defaults).ready)
+    }
     static func isDue(viewer: String, now: Date, defaults: UserDefaults = .standard) -> Bool {
-        !viewer.isEmpty && !load(viewer: viewer, day: now, defaults: defaults).ready &&
-        hours(for: now).contains { !availableStarts(in: $0, now: now).isEmpty }
+        prompt(viewer: viewer, now: now, defaults: defaults).pinned
     }
 }

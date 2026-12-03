@@ -12,6 +12,11 @@ struct GoaliathActivityCatalogItem: Decodable, Identifiable, Hashable {
     let id: String
     let title: String
     let description: String
+    // Optional so older API deployments remain decodable.
+    var imageUrls: [String]? = nil
+    var thumbnailURL: URL? {
+        (imageUrls ?? []).compactMap { URL(string: $0) }.first { $0.scheme?.lowercased() == "https" && $0.host != nil && $0.user == nil && $0.password == nil }
+    }
 }
 struct GoaliathActivityCatalogEnvelope: Decodable { let items: [GoaliathActivityCatalogItem] }
 struct GoaliathGiftRecipient: Decodable, Identifiable, Hashable {

@@ -25,8 +25,9 @@ struct CardContentLayer: View {
     var onSubmitForm: ((FormResponse) async throws -> Void)? = nil
 
     var onFinishGoalResolution: (() -> Void)? = nil
-    var onOpenDesignDay: (() -> Void)? = nil
+    var onOpenDesignDay: ((Date, Bool) -> Void)? = nil
     var designDayRevision = 0
+    var designDayDate = Date()
 
     private let customCardTypes: Set<String> = [
         "post", "message", "gift", "userStatus", "suggestedMeal",
@@ -101,7 +102,7 @@ struct CardContentLayer: View {
                 GoaliathOpportunityNudgeView(nudge: nudge)
             } else { MissingCardPayload() }
         case "designYourDay":
-            GoaliathDesignYourDayCardView(onOpen: { onOpenDesignDay?() }).id(designDayRevision)
+            GoaliathDesignYourDayCardView(day: designDayDate, onOpen: { onOpenDesignDay?($0, $1) }).id(designDayRevision)
         case "goalResolution":
             GoaliathGoalResolutionCardView(onFinished: onFinishGoalResolution)
         case "formData":

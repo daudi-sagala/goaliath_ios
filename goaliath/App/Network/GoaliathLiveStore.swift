@@ -12,6 +12,10 @@ final class GoaliathLiveStore: ObservableObject {
     @Published private(set) var schedule: [GoaliathScheduleActivity] = []
     @Published private(set) var contributions: [GoaliathContribution] = []
     @Published private(set) var conversations: [GoaliathChatConversation] = []
+    @Published private(set) var designDayExamples: [String: GoaliathActivityCatalogItem] = [:]
+    @Published private(set) var designDayExampleImages: [String: Data] = [:]
+    @Published private(set) var designDayExamplesLoading = false
+    private var designDayPrefetchID = UUID()
     @Published private(set) var loading = false
     @Published var errorMessage: String?
     /// True only after explicit selection of the DEBUG sample-data preview.
@@ -36,6 +40,7 @@ final class GoaliathLiveStore: ObservableObject {
         generation = UUID(); syncTask?.cancel(); syncTask = nil; dirty = false; accountID = nil
         loading = false
         profile=nil; cards=[]; nudges=[]; feedPolicyVersion=nil; schedule=[]; contributions=[]; conversations=[]
+        clearDesignDayExamples()
         errorMessage=nil
         isPreviewMode = false
     }
@@ -46,6 +51,7 @@ final class GoaliathLiveStore: ObservableObject {
     func usePreviewData() {
         stopRealtime()
         generation = UUID(); syncTask?.cancel(); syncTask = nil
+        clearDesignDayExamples()
         isPreviewMode = true
         profile = GoaliathMenuDemoData.profile
         cards = CardSampleData.cards
@@ -232,6 +238,48 @@ final class GoaliathLiveStore: ObservableObject {
         try checkComposerSession(session.epoch, session.viewer)
         return response.items
     }
+    private func clearDesignDayExamples() {
+        designDayPrefetchID = UUID()
+        designDayExamples = [:]; designDayExampleImages = [:]; designDayExamplesLoading = false
+    }
+
+    /// Prefetch at Home entry and foreground return, not only when the planner card appears.
+    /// Only authorized catalog records are used; no sample content is invented.
+    func prefetchDesignDayExamples(expectedViewer: String) async {
+        guard !expectedViewer.isEmpty, profile?.userId == expectedViewer, !isPreviewMode else { return }
+        let epoch = generation, request = UUID()
+        designDayPrefetchID = request
+        // Drop previously authorized previews before revalidating the current audience.
+        designDayExamples = [:]; designDayExampleImages = [:]
+        designDayExamplesLoading = true
+        defer { if designDayPrefetchID == request { designDayExamplesLoading = false } }
+        let imageSession = URLSession(configuration: .ephemeral)
+        defer { imageSession.invalidateAndCancel() }
+        for kind in ["meal", "workout", "task"] {
+            guard !_Concurrency.Task.isCancelled, generation == epoch, designDayPrefetchID == request else { return }
+            do {
+                let items = try await composerActivities(kind: kind, search: "")
+                guard !_Concurrency.Task.isCancelled, generation == epoch, profile?.userId == expectedViewer, designDayPrefetchID == request else { return }
+                let chosen = items.first { $0.thumbnailURL != nil } ?? items.first
+                designDayExamples[kind] = chosen
+            } catch { /* One unavailable category must not block the other two. */ }
+        }
+        for kind in ["meal", "workout", "task"] {
+            guard !_Concurrency.Task.isCancelled, generation == epoch, designDayPrefetchID == request else { return }
+            do {
+                if let url = designDayExamples[kind]?.thumbnailURL {
+                    var req = URLRequest(url: url); req.timeoutInterval = 12
+                    // Keep private image data only in this account's memory.
+                    let (data, response) = try await imageSession.data(for: req)
+                    guard !_Concurrency.Task.isCancelled, generation == epoch, designDayPrefetchID == request else { return }
+                    if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                       http.mimeType?.hasPrefix("image/") == true, data.count <= 8_000_000 {
+                        designDayExampleImages[kind] = data
+                    }
+                }
+            } catch { /* One unavailable category must not block the other two. */ }
+        }
+    }
     func composerGiftRecipients(search: String) async throws -> [GoaliathGiftRecipient] {
         let session = try await composerSession()
         let path = composerPath("v1/tokens/recipients", query: [.init(name: "q", value: search)])
@@ -300,7 +348,8 @@ final class GoaliathLiveStore: ObservableObject {
     func designDayCreate(_ body: GoaliathComposerScheduleInput, expectedViewer: String) async throws -> GoaliathScheduleActivity {
         let session = try await composerSession()
         guard expectedViewer == session.viewer else { throw CancellationError() }
-        let response: LiveCreatedActivity = try await session.api.request("v1/timeline", method: "POST", body: body)
+        let path = body.sourceId == nil ? "v1/timeline" : "v1/suggestions/schedule"
+        let response: LiveCreatedActivity = try await session.api.request(path, method: "POST", body: body)
         try checkComposerSession(session.epoch, session.viewer)
         let item = response.activity.activity
         if !schedule.contains(where: { $0.id == item.id }) { schedule.append(item) }
