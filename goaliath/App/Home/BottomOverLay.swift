@@ -19,7 +19,6 @@ struct BottomOverLay: View {
     let pageCount: Int
     let slideDirection: TileSlideDirection
     var fixedCount: Int = 0
-    var plannerDay = Date()
 
     let onPrevious: () -> Void
     let onNext: () -> Void
@@ -104,7 +103,7 @@ struct BottomOverLay: View {
     }
 
     private func tile(_ card: CardData) -> some View {
-        BottomTileItemView(card: card, isSelected: selectedCard.cardDataId == card.cardDataId, plannerDay: plannerDay) {
+        BottomTileItemView(card: card, isSelected: selectedCard.cardDataId == card.cardDataId) {
             withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { selectedCard = card }
         }
     }
@@ -157,7 +156,6 @@ struct BottomTileItemView: View {
 
     let card: CardData
     let isSelected: Bool
-    var plannerDay = Date()
     let onTap: () -> Void
 
     private let accent = Color(hex: "526FA5")
@@ -181,9 +179,6 @@ struct BottomTileItemView: View {
 
         case GoaliathReadinessPrompt.cardType:
             return .cardImage(card.imageUrl, "sparkles")
-
-        case "designYourDay":
-            return .icon("calendar.badge.clock", accent)
 
         case "goalResolution":
             return .icon("target", .green)
@@ -319,7 +314,7 @@ struct BottomTileItemView: View {
         }
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity)
-        .accessibilityLabel(card.cardDataTypeId == "designYourDay" ? "Design your day, " + plannerDay.formatted(date: .long, time: .omitted) : card.title)
+        .accessibilityLabel(card.title)
         .accessibilityAddTraits(
             isSelected ? [.isSelected] : []
         )
@@ -332,9 +327,6 @@ struct BottomTileItemView: View {
         size: CGSize
     ) -> some View {
 
-        if card.cardDataTypeId == "designYourDay" {
-            GoaliathDesignDayCalendarTile(day: plannerDay).frame(width: size.width, height: size.height)
-        } else {
         switch tileImageType {
 
         case .icon(let icon, let color):
@@ -360,8 +352,6 @@ struct BottomTileItemView: View {
                 size: size
             )
         }
-    }
-
     }
 
     // MARK: - Icon Tile

@@ -27,16 +27,26 @@ struct GoaliathTimelineDetailsView: View {
     @Binding var busy: Bool
     let onDone: () -> Void
 
-    init(option: GoaliathTimelineOption, busy: Binding<Bool>, onDone: @escaping () -> Void, initialTitle: String = "") {
+    init(option: GoaliathTimelineOption, busy: Binding<Bool>, onDone: @escaping () -> Void, initialTitle: String = "", initialActivityDate: Date? = nil) {
         self.option = option
         self._busy = busy
         self.onDone = onDone
         self._title = State(initialValue: initialTitle)
+        self.privateScheduleEntry = option == .activity && initialActivityDate != nil
+        if let day = initialActivityDate, option == .activity {
+            let calendar = Calendar.current
+            let morning = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day) ?? day
+            let start = max(morning, Date().addingTimeInterval(30 * 60))
+            _startsAt = State(initialValue: start)
+            _endsAt = State(initialValue: start.addingTimeInterval(30 * 60))
+            _scope = State(initialValue: .privateOnly)
+        }
         if !initialTitle.isEmpty && option == .request {
             self._hasExpiry = State(initialValue: true)
             self._expiry = State(initialValue: Date().addingTimeInterval(86400))
         }
     }
+    private let privateScheduleEntry: Bool
     @EnvironmentObject private var live: GoaliathLiveStore
     @State private var title = ""
     @State private var details = ""
@@ -247,7 +257,7 @@ struct GoaliathTimelineDetailsView: View {
         .onChange(of: type) { _, _ in if option == .activity { resetActivityType() } }
         .onChange(of: source) { _, _ in
             if option == .activity {
-                if chosenCatalog != nil { title = ""; details = ""; scope = .everyone }
+                if chosenCatalog != nil { title = ""; details = ""; scope = privateScheduleEntry ? .privateOnly : .everyone }
                 chosenCatalog = nil; if spotter != nil { clearSpotter() }
             }
         }
@@ -639,10 +649,10 @@ struct GoaliathTimelineDetailsView: View {
     private func clean(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
     private func lines(_ value: String) -> [String] { value.components(separatedBy: .newlines).map(clean).filter { !$0.isEmpty } }
     private func resetActivityType() {
-        clearSpotter(); chosenCatalog = nil; catalog = []; catalogSearch = ""; title = ""; details = ""; problem = nil; scope = .everyone; area = ""
+        clearSpotter(); chosenCatalog = nil; catalog = []; catalogSearch = ""; title = ""; details = ""; problem = nil; scope = privateScheduleEntry ? .privateOnly : .everyone; area = ""
     }
     private func clearSpotter() {
-        if spotter != nil { title = ""; details = ""; location = ""; scope = .everyone; area = "" }
+        if spotter != nil { title = ""; details = ""; location = ""; scope = privateScheduleEntry ? .privateOnly : .everyone; area = "" }
         spotter = nil; bookingKey = UUID().uuidString
     }
     private func selectSpotter(_ offer: SpotterOffering) {
@@ -712,7 +722,7 @@ struct GoaliathTimelineDetailsView: View {
                     let response = try await live.composerBookSpotter(.init(offeringId: spotter.id, startsAt: startsAt, endsAt: hasEnd ? endsAt : nil), key: bookingKey)
                     success = response.booking.status == "pending_external" ? "Partner booking pending — confirm with the venue" : "Workout booked and added to your schedule"
                 } else {
-                    try await live.composerCreateActivity(.init(kind: type.rawValue, sourceId: chosenCatalog?.id, title: cleanTitle, details: cleanDetails, startsAt: startsAt,
+                    try await live.composerCreateActivity(.init(kind: type == .other ? "activity" : type.rawValue, sourceId: chosenCatalog?.id, title: cleanTitle, details: cleanDetails, startsAt: startsAt,
                         endsAt: hasEnd ? endsAt : nil, location: clean(location), shareConfirmed: needsAudienceReview && scope != .privateOnly, scope: visibility, areaName: audienceArea,
                         image_urls: media.image_urls, video_urls: media.video_urls, gif_urls: media.gif_urls), expectedViewer: viewer)
                     success = "Activity added to your schedule"

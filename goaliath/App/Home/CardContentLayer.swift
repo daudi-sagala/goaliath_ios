@@ -26,13 +26,11 @@ struct CardContentLayer: View {
     var onSubmitForm: ((FormResponse) async throws -> Void)? = nil
 
     var onFinishGoalResolution: (() -> Void)? = nil
-    var onOpenDesignDay: ((Date, Bool) -> Void)? = nil
-    var designDayRevision = 0
-    var designDayDate = Date()
+    var onOpenSchedule: (() -> Void)? = nil
 
     private let customCardTypes: Set<String> = [
         "post", "message", "gift", "userStatus", "suggestedMeal",
-        "workout", "task", "activity", "nudge", "goalResolution", "designYourDay", GoaliathReadinessPrompt.cardType
+        "workout", "task", "activity", "nudge", "goalResolution", GoaliathReadinessPrompt.cardType
     ]
 
     var body: some View {
@@ -104,10 +102,8 @@ struct CardContentLayer: View {
             } else { MissingCardPayload() }
         case GoaliathReadinessPrompt.cardType:
             if let envelope = live.readiness, let prompt = envelope.card {
-                GoaliathActivityReadinessCardView(prompt: prompt, nextConfirmed: envelope.nextConfirmed, onOpenSchedule: { onOpenDesignDay?(Date(), true) }).id(prompt.id)
-            } else { MissingCardPayload() }
-        case "designYourDay":
-            GoaliathDesignYourDayCardView(day: designDayDate, onOpen: { onOpenDesignDay?($0, $1) }).id(designDayRevision)
+                GoaliathActivityReadinessCardView(prompt: prompt, nextConfirmed: envelope.nextConfirmed, onOpenSchedule: { onOpenSchedule?() }).id(prompt.id)
+            } else { GoaliathReadinessFallbackView(onOpenSchedule: { onOpenSchedule?() }) }
         case "goalResolution":
             GoaliathGoalResolutionCardView(onFinished: onFinishGoalResolution)
         case "formData":

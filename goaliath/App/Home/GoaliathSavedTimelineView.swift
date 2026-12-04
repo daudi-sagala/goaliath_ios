@@ -110,7 +110,9 @@ struct GoaliathSavedTimelineView: View {
     var onSetStatus: ((GoaliathScheduleActivity, TimelineScheduleStatus) -> Void)? = nil
     var onEditActivity: ((GoaliathScheduleActivity, String, String, Date, Date?, String) -> Void)? = nil
     var onStopSharing: ((GoaliathScheduleActivity) async throws -> Void)? = nil
-    var onOpenPlanner: ((Date) -> Void)? = nil
+    var allowsAddActivity = false
+    @State private var showAddActivity = false
+    @State private var addingActivity = false
     @State private var sharingToStop: GoaliathScheduleActivity?
     @State private var stoppingShare = false
     @State private var editingActivity: GoaliathScheduleActivity?
@@ -159,9 +161,9 @@ struct GoaliathSavedTimelineView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    if let onOpenPlanner {
-                        Button { onOpenPlanner(selectedDate) } label: {
-                            Label("Design Your Day", systemImage: "calendar.badge.clock")
+                    if allowsAddActivity && Calendar.current.startOfDay(for: selectedDate) >= Calendar.current.startOfDay(for: Date()) {
+                        Button { showAddActivity = true } label: {
+                            Label("Add Activity", systemImage: "plus.circle.fill")
                                 .font(.headline).frame(maxWidth: .infinity)
                         }.buttonStyle(.borderedProminent).tint(navy)
                     }
@@ -200,6 +202,11 @@ struct GoaliathSavedTimelineView: View {
                     Button("Done") { dismiss() }
                         .foregroundStyle(navy)
                 }
+            }
+            .sheet(isPresented: $showAddActivity) {
+                NavigationStack {
+                    GoaliathTimelineDetailsView(option: .activity, busy: $addingActivity, onDone: { showAddActivity = false }, initialActivityDate: selectedDate)
+                }.interactiveDismissDisabled(addingActivity)
             }
             .onAppear(perform: reloadLocalDrafts)
             .confirmationDialog("Stop sharing this activity?", isPresented: Binding(get: { sharingToStop != nil }, set: { if !$0 { sharingToStop = nil } }), titleVisibility: .visible, presenting: sharingToStop) { activity in

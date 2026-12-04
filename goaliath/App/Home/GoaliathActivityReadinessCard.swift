@@ -29,7 +29,7 @@ struct GoaliathActivityReadinessCardView: View {
                 Text(prompt.heading).font(.system(.title2, design: .rounded, weight: .bold)).foregroundStyle(ink)
                 Spacer()
                 Button(action: onOpenSchedule) { Image(systemName: "calendar").font(.title2).foregroundStyle(accent).padding(10) }
-                    .buttonStyle(.plain).accessibilityLabel("Open full-day planner")
+                    .buttonStyle(.plain).accessibilityLabel("Open My Schedule")
             }
             if !isPreparation, let nextConfirmed {
                 HStack(alignment: .top, spacing: 8) {
@@ -121,6 +121,43 @@ struct GoaliathActivityReadinessCardView: View {
                 await live.refreshReadiness()
             } catch is CancellationError { pending = nil }
             catch { self.error = "Could not confirm your decision. Retry to safely check whether it was saved." }
+        }
+    }
+}
+
+// No fabricated recommendation: show a manual entry or a retry when the server is unavailable.
+extension GoaliathReadinessPrompt {
+    static var fallbackCard: CardData {
+        CardData(cardDataId: cardID, cardDataTypeId: cardType, cardDataTypeTitle: "What's Next?",
+                 cardDataType: CardDataType(cardDataTypeId: cardType, activity: nil, formData: nil, gift: nil, suggestedMeal: nil, message: nil, post: nil, task: nil, userStatus: nil, workout: nil),
+                 title: "Add next activity", description: "", imageUrl: "", startHour: "", endHour: "")
+    }
+}
+struct GoaliathReadinessFallbackView: View {
+    @EnvironmentObject private var live: GoaliathLiveStore
+    @State private var showAdd = false
+    @State private var adding = false
+    var onOpenSchedule: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack { Text("What's Next?").font(.title2.bold()); Spacer(); Button(action: onOpenSchedule) { Image(systemName: "calendar") }.accessibilityLabel("Open My Schedule") }
+            if live.readinessLoading { ProgressView("Finding your next activity…") }
+            else if let error = live.readinessError {
+                Text("Couldn't load your next activity.").font(.headline)
+                #if DEBUG
+                Text(error).font(.caption).foregroundStyle(.secondary)
+                #endif
+                Button("Retry") { _Concurrency.Task { await live.refreshReadiness() } }.buttonStyle(.bordered)
+            } else {
+                Text("What would you like to do next?").font(.title.bold())
+                Text("Add an activity when you're ready.").foregroundStyle(.secondary)
+            }
+            Button { showAdd = true } label: { Label("Add activity", systemImage: "plus.circle").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(Color(hex: "526FA5"))
+        }.padding(16).frame(maxWidth: .infinity, alignment: .leading).background(.white, in: RoundedRectangle(cornerRadius: 24))
+        .sheet(isPresented: $showAdd, onDismiss: { _Concurrency.Task { await live.refreshReadiness() } }) {
+            NavigationStack {
+                GoaliathTimelineDetailsView(option: .activity, busy: $adding, onDone: { showAdd = false }, initialActivityDate: Date())
+            }.interactiveDismissDisabled(adding)
         }
     }
 }

@@ -1,7 +1,7 @@
 import SwiftUI
 import Combine
 
-/// Home with a daily planner pin, optional activity pin, and rotating discovery cards.
+/// Home with readiness and activity pins, plus rotating discovery cards.
 struct HomeView: View {
     var geometry: GeometryProxy
     var cardData: [CardData] = []
@@ -25,10 +25,7 @@ struct HomeView: View {
     @State private var now = Date()
     @State private var scheduleError: String?
 
-    @State private var showDesignDay = false
-    @State private var designDayDate = Date()
-    @State private var designDayChooseDate = false
-    @State private var planningRevision = 0
+    @State private var showSchedule = false
     @State private var showMenu = false
     @State private var showSignOutConfirmation = false
     @State private var showGoals = false
@@ -79,30 +76,44 @@ struct HomeView: View {
 
     private var goalResolutionIsDue: Bool { !goalResolutionCards.isEmpty }
 
-    private var plannerPinned: Bool { !plannerCards.isEmpty }
-    private func openDesignDay(_ date: Date, chooseDate: Bool = false) {
-        designDayDate = date
-        designDayChooseDate = chooseDate
-        showDesignDay = true
-    }
-    private var plannerCards: [CardData] {
-        guard !live.isPreviewMode, let prompt = live.readiness?.card else { return [] }
-        return [prompt.card]
+    private var readinessPinned: Bool { !readinessCards.isEmpty }
+    private var readinessCards: [CardData] {
+        guard !live.isPreviewMode, live.profile != nil else { return [] }
+        if let prompt = live.readiness?.card { return [prompt.card] }
+        // A failed request must not be confused with a valid null recommendation.
+        if live.readinessError != nil { return [GoaliathReadinessPrompt.fallbackCard] }
+        if live.readiness == nil && !hasUpcomingCommitment { return [GoaliathReadinessPrompt.fallbackCard] }
+        if (live.readiness?.reason == "no_candidate" || live.readiness?.reason == nil), live.readiness?.confirmedCount == 0, !hasUpcomingCommitment {
+            return [GoaliathReadinessPrompt.fallbackCard]
+        }
+        return []
     }
 
+    private var hasUpcomingCommitment: Bool {
+        schedule.contains { $0.status == .inProgress || (($0.status == .scheduled || $0.status == .confirmed) && ($0.endsAt ?? $0.startsAt.addingTimeInterval(3600)) > now) }
+    }
+    private var urgentCard: CardData? {
+        GoaliathCardOwnerPolicy.filter(cardData, userId: live.profile?.userId ?? "").first { $0.cardDataType.post?.ownerUpdate == "expiring" || $0.cardDataType.post?.ownerUpdate == "new_response" }
+    }
+    private func selectDefaultCard() {
+        guard !hasSelectedCard else { return }
+        if let urgentCard { selectedCard = urgentCard; if let index = rotatingPool.firstIndex(where: { $0.cardDataId == urgentCard.cardDataId }) { cardGroupIndex = index / discoverySlotCount }; return }
+        if let first = readinessCards.first { selectedCard = first; cardGroupIndex = 0 }
+        else if selectedCard.cardDataId.isEmpty || selectedCard.cardDataTypeId == GoaliathReadinessPrompt.cardType { selectedCard = allowedCards.first ?? GoaliathLiveEmptyCard.placeholder }
+    }
     private var allowedCards: [CardData] {
-        (plannerPinned ? plannerCards : []) + goalResolutionCards + live.nudges.map(\.card) + GoaliathCardOwnerPolicy.filter(cardData, userId: live.profile?.userId ?? "") + (plannerPinned ? [] : plannerCards)
+        readinessCards + goalResolutionCards + live.nudges.map(\.card) + GoaliathCardOwnerPolicy.filter(cardData, userId: live.profile?.userId ?? "")
     }
 
     private var rotatingPool: [CardData] {
         allowedCards.filter { card in
-            if plannerPinned && card.cardDataId == GoaliathReadinessPrompt.cardID { return false }
+            if readinessPinned && card.cardDataId == GoaliathReadinessPrompt.cardID { return false }
             guard let pinnedActivity else { return true }
             return card.cardDataId != pinnedActivity.id && card.cardDataType.activity?.activityId != pinnedActivity.id
         }
     }
 
-    private var discoverySlotCount: Int { 5 - (plannerPinned ? 1 : 0) - (pinnedActivity == nil ? 0 : 1) }
+    private var discoverySlotCount: Int { 5 - (readinessPinned ? 1 : 0) - (pinnedActivity == nil ? 0 : 1) }
     private var groupCount: Int {
         max(1, (rotatingPool.count + discoverySlotCount - 1) / discoverySlotCount)
     }
@@ -308,8 +319,7 @@ struct HomeView: View {
                     },
                     onSubmitForm: { response in try await live.submitQuestionnaire(response) },
                     onFinishGoalResolution: { finishGoalResolutionCard() },
-                    onOpenDesignDay: { openDesignDay($0, chooseDate: $1) },
-                    designDayRevision: planningRevision, designDayDate: now)
+                    onOpenSchedule: { showSchedule = true })
                 HomeOverLay(
                     geometry: geometry,
                     showMenu: $showMenu,
@@ -322,11 +332,10 @@ struct HomeView: View {
                     onPrevious: { changeCardGroup(.previous) },
                     onNext: { changeCardGroup(.next) },
                     pinnedActivity: pinnedActivity,
-                    plannerPinned: plannerPinned,
-                    plannerDay: now,
+                    readinessCard: readinessCards.first,
+                    showSchedule: $showSchedule,
                     now: now,
                     onPinnedTap: { openedPinnedActivity = $0 },
-                    onOpenPlanner: { openDesignDay($0) },
                     onDiscoverySelect: { card in
                         // Only an explicit user tap acknowledges an unread response.
                         // Automatic initial selection or feed refresh must not consume it.
@@ -379,8 +388,7 @@ struct HomeView: View {
             now = Date()
             reloadLocalSchedule()
             reconcilePin(at: now)
-            if plannerPinned && !hasSelectedCard { selectedCard = (plannerCards.first ?? GoaliathLiveEmptyCard.placeholder) }
-            else if selectedCard.cardDataId.isEmpty, let first = allowedCards.first { selectedCard = first }
+            selectDefaultCard()
         }
         .task(id: "\(live.profile?.userId ?? "")|\(live.isPreviewMode)|\(scenePhase == .active)") {
             if live.profile != nil, !live.isPreviewMode, scenePhase == .active {
@@ -390,13 +398,14 @@ struct HomeView: View {
         .onChange(of: live.readiness?.card) { previous, prompt in
             if previous?.id != prompt?.id { cardGroupIndex = 0 }
             if let prompt {
-                if selectedCard.cardDataTypeId == GoaliathReadinessPrompt.cardType || !hasSelectedCard {
+                if !hasSelectedCard { selectDefaultCard() }
+                else if selectedCard.cardDataTypeId == GoaliathReadinessPrompt.cardType {
                     selectedCard = prompt.card
                 } else if let index = rotatingPool.firstIndex(where: { $0.cardDataId == selectedCard.cardDataId }) {
                     cardGroupIndex = index / discoverySlotCount
                 }
             } else if selectedCard.cardDataTypeId == GoaliathReadinessPrompt.cardType {
-                selectedCard = rotatingPool.first ?? GoaliathLiveEmptyCard.placeholder
+                selectedCard = readinessCards.first ?? rotatingPool.first ?? GoaliathLiveEmptyCard.placeholder
             } else if let index = rotatingPool.firstIndex(where: { $0.cardDataId == selectedCard.cardDataId }) {
                 cardGroupIndex = index / discoverySlotCount
             }
@@ -404,13 +413,15 @@ struct HomeView: View {
         .onReceive(NotificationCenter.default.publisher(for: .goaliathRealtimeDidChange)) { _ in
             if scenePhase == .active { _Concurrency.Task { await live.refreshReadiness() } }
         }
-        .fullScreenCover(isPresented: $showDesignDay, onDismiss: {
-            planningRevision += 1; now = Date()
-            _Concurrency.Task { await live.refreshReadiness() }
-        }) {
-            if let viewer = live.profile?.userId {
-                GoaliathDesignYourDayView(viewer: viewer, initialDay: designDayDate, chooseDate: designDayChooseDate, onProgressChanged: { planningRevision += 1; now = Date() })
+        .onChange(of: readinessPinned) { _, pinned in
+            if !hasSelectedCard { selectDefaultCard() }
+            else if !pinned && selectedCard.cardDataTypeId == GoaliathReadinessPrompt.cardType {
+                selectedCard = rotatingPool.first ?? GoaliathLiveEmptyCard.placeholder
             }
+        }
+        .onChange(of: urgentCard?.cardDataId) { _, _ in selectDefaultCard() }
+        .onChange(of: showSchedule) { _, shown in
+            if !shown { _Concurrency.Task { await live.refreshReadiness() } }
         }
         .onReceive(live.$conversations) { items in
             if !live.isPreviewMode { demoChats.applySnapshot(items) }
@@ -429,9 +440,10 @@ struct HomeView: View {
             }
         }
         .onReceive(live.$nudges) { fresh in
-            if selectedCard.cardDataTypeId == GoaliathReadinessPrompt.cardType, plannerPinned { return }
+            if !hasSelectedCard, let urgentCard { selectedCard = urgentCard; return }
+            if selectedCard.cardDataTypeId == GoaliathReadinessPrompt.cardType, readinessPinned { return }
             if selectedCard.cardDataTypeId == GoaliathGoalResolutionCard.type, !goalResolutionCards.isEmpty { return }
-            if !hasSelectedCard, let first = ((plannerPinned ? plannerCards : []) + goalResolutionCards + fresh.map(\.card)).first {
+            if !hasSelectedCard, let first = ((readinessPinned ? readinessCards : []) + goalResolutionCards + fresh.map(\.card)).first {
                 selectedCard = first
                 cardGroupIndex = 0
             } else if let same = fresh.first(where: { "nudge:\($0.id)" == selectedCard.cardDataId }) {
@@ -449,7 +461,13 @@ struct HomeView: View {
                 cardGroupIndex = 0
                 return
             }
-            let eligible = (plannerPinned ? plannerCards : []) + goalResolutionCards + live.nudges.map(\.card) + GoaliathCardOwnerPolicy.filter(refreshed, userId: viewer) + (plannerPinned ? [] : plannerCards)
+            let eligible = readinessCards + goalResolutionCards + live.nudges.map(\.card) + GoaliathCardOwnerPolicy.filter(refreshed, userId: viewer)
+            if !hasSelectedCard, let urgent = eligible.first(where: { $0.cardDataType.post?.ownerUpdate == "expiring" || $0.cardDataType.post?.ownerUpdate == "new_response" }) {
+                selectedCard = urgent
+                if let index = rotatingPool.firstIndex(where: { $0.cardDataId == urgent.cardDataId }) { cardGroupIndex = index / discoverySlotCount }
+                return
+            }
+            if !hasSelectedCard, let first = readinessCards.first { selectedCard = first; cardGroupIndex = 0; return }
             if let newer = eligible.first(where: { $0.cardDataId == selectedCard.cardDataId }) {
                 selectedCard = newer
             } else if openedOwnerResponseID == selectedCard.cardDataId,
@@ -480,8 +498,9 @@ struct HomeView: View {
             reconcilePin(at: latest)
             if scenePhase == .active { _Concurrency.Task { await live.refreshReadiness() } }
             guard !showMenu, !showGoals, activeMenuDestination == nil,
-                  openedPinnedActivity == nil, !showDesignDay, scenePhase == .active else { return }
-            if selectedCard.cardDataTypeId == GoaliathReadinessPrompt.cardType && plannerPinned {
+                  openedPinnedActivity == nil, !showSchedule, scenePhase == .active else { return }
+            if !hasSelectedCard, let urgentCard, selectedCard.cardDataId == urgentCard.cardDataId { return }
+            if selectedCard.cardDataTypeId == GoaliathReadinessPrompt.cardType && readinessPinned {
                 changeCardGroup(.next, preserveSelection: true)
                 return
             }

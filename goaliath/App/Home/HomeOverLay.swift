@@ -20,21 +20,18 @@ struct HomeOverLay: View {
 
     // Pinned activity support supplied by the current HomeView.
     var pinnedActivity: GoaliathScheduleActivity? = nil
-    var plannerPinned = false
-    var plannerDay = Date()
+    var readinessCard: CardData? = nil
+    @Binding var showSchedule: Bool
     var now: Date = Date()
     var onPinnedTap: ((GoaliathScheduleActivity) -> Void)? = nil
-    var onOpenPlanner: ((Date) -> Void)? = nil
     /// Fired on an actual user tap, not on automatic selection or feed refresh.
     var onDiscoverySelect: ((CardData) -> Void)? = nil
     @EnvironmentObject private var live: GoaliathLiveStore
-    @State private var showSchedule = false
-    @State private var openPlannerAfterSchedule: Date?
 
     private var cardsForBottomRow: [CardData] {
         var fixed: [CardData] = []
         if let pinnedActivity { fixed.append(GoaliathPinnedCardAdapter.makeCard(from: pinnedActivity, at: now)) }
-        if plannerPinned, let prompt = live.readiness?.card { fixed.append(prompt.card) }
+        if let readinessCard { fixed.append(readinessCard) }
         let ids = Set(fixed.map(\.cardDataId))
         let others = cardData.filter { card in
             guard !ids.contains(card.cardDataId) else { return false }
@@ -84,15 +81,12 @@ struct HomeOverLay: View {
                 currentPage: currentPage,
                 pageCount: pageCount,
                 slideDirection: slideDirection,
-                fixedCount: (plannerPinned ? 1 : 0) + (pinnedActivity == nil ? 0 : 1),
-                plannerDay: plannerDay,
+                fixedCount: (readinessCard == nil ? 0 : 1) + (pinnedActivity == nil ? 0 : 1),
                 onPrevious: onPrevious,
                 onNext: onNext
             )
         }
-        .sheet(isPresented: $showSchedule, onDismiss: {
-            if let date = openPlannerAfterSchedule { openPlannerAfterSchedule = nil; onOpenPlanner?(date) }
-        }) {
+        .sheet(isPresented: $showSchedule) {
             GoaliathSavedTimelineView(activities: live.schedule, onSetStatus: { item,status in
                 _Concurrency.Task { @MainActor in
                     do { try await live.setActivityStatus(item, to: status) }
@@ -106,9 +100,7 @@ struct HomeOverLay: View {
                 }
             }, onStopSharing: { activity in
                 try await live.stopSharingActivity(id: activity.id)
-            }, onOpenPlanner: live.isPreviewMode || onOpenPlanner == nil ? nil : {
-                date in openPlannerAfterSchedule = date; showSchedule = false
-            })
+            }, allowsAddActivity: !live.isPreviewMode)
         }
     }
 }

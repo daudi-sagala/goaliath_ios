@@ -9,6 +9,11 @@ struct GoaliathActivityReadinessTests {
         #expect(result.card == nil)
         #expect(result.confirmedCount == 2)
     }
+    @Test func suppressionReasonDecodes() throws {
+        let data = Data(#"{"card":null,"confirmedCount":2,"nextConfirmed":null,"refreshAfterSeconds":30,"reason":"buffer_full"}"#.utf8)
+        let result = try GoaliathJSON.decoder.decode(GoaliathReadinessEnvelope.self, from: data)
+        #expect(result.reason == "buffer_full")
+    }
     @Test func prepareCardWithNoAvailableTimeDecodes() throws {
         let data = Data(#"{"card":{"id":"abc","key":"prep:1","mode":"prepare","heading":"Get ready","question":"Are you ready?","reason":"Preparation","parent":{"id":"1","title":"Workout","startsAt":"2026-12-04T12:00:00.000Z"},"activity":null,"actions":["ready","skip","snooze"]},"confirmedCount":1,"nextConfirmed":null,"refreshAfterSeconds":30}"#.utf8)
         let r = try GoaliathJSON.decoder.decode(GoaliathReadinessEnvelope.self, from:data)

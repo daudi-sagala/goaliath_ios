@@ -72,18 +72,3 @@ struct GoaliathComposerGiftInput: Encodable, Equatable {
     let message: String
 }
 
-struct GoaliathDayContextItem: Decodable, Identifiable {
-    let dto: LiveScheduleDTO
-    let sourceId: String?
-    let managedBooking: Bool
-    var id: String { dto.id }
-    var activity: GoaliathScheduleActivity { dto.activity }
-    private enum CodingKeys: String, CodingKey { case sourceId, managedBooking }
-    init(from decoder: Decoder) throws {
-        dto = try LiveScheduleDTO(from: decoder)
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        sourceId = try c.decodeIfPresent(String.self, forKey: .sourceId)
-        managedBooking = try c.decodeIfPresent(Bool.self, forKey: .managedBooking) ?? false
-    }
-}
-struct GoaliathDayContextEnvelope: Decodable { let activities: [GoaliathDayContextItem] }

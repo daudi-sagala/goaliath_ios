@@ -34,6 +34,7 @@ struct GoaliathReadinessEnvelope: Decodable, Equatable {
     let confirmedCount: Int
     let nextConfirmed: GoaliathReadinessCommitment?
     let refreshAfterSeconds: Int
+    var reason: String? = nil
 }
 struct GoaliathReadinessAction: Encodable, Equatable {
     let requestId: String
