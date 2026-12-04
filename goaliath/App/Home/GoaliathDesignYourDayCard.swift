@@ -98,7 +98,7 @@ struct GoaliathDesignYourDayCardView: View {
                 Spacer(minLength: 0)
                 GoaliathDesignDayCalendarTile(day: day).frame(width: 62, height: 68)
             }
-            Text(ready ? "Your plan is ready. Revisit it anytime as your day changes." : "Choose what you'd like to eat, how you'd like to move, and what you want to get done.")
+            Text(ready ? "Your plan is ready. Revisit it anytime as your day changes." : "A day of possibilities, already put together for you. Keep what works and change the rest.")
                 .font(.body).foregroundStyle(.secondary)
             HStack(alignment: .top, spacing: 9) {
                 example("Meals", kind: "meal")
@@ -112,7 +112,7 @@ struct GoaliathDesignYourDayCardView: View {
                 }.font(.caption.weight(.semibold)).foregroundStyle(accent)
             }
             Button { onOpen(day, false) } label: {
-                Label(ready ? "View my day" : "Plan \(dayName.lowercased())", systemImage: "arrow.right")
+                Label(ready ? "View my day" : "See my proposed day", systemImage: "arrow.right")
                     .font(.headline).frame(maxWidth: .infinity).padding(8)
             }
             .buttonStyle(.borderedProminent).tint(accent)

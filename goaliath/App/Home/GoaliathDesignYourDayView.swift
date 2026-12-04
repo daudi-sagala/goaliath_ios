@@ -39,7 +39,7 @@ private struct DesignDayDraft: Identifiable {
 }
 
 /// A guided planner. An hour being reviewed is not an activity being completed.
-struct GoaliathDesignYourDayView: View {
+struct GoaliathDesignYourDayWheelView: View {
     let viewer: String
     var onProgressChanged: () -> Void = {}
     @EnvironmentObject private var live: GoaliathLiveStore

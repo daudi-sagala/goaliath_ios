@@ -14,6 +14,7 @@ struct GoaliathActivityCatalogItem: Decodable, Identifiable, Hashable {
     let description: String
     // Optional so older API deployments remain decodable.
     var imageUrls: [String]? = nil
+    var durationMinutes: Int? = nil
     var thumbnailURL: URL? {
         (imageUrls ?? []).compactMap { URL(string: $0) }.first { $0.scheme?.lowercased() == "https" && $0.host != nil && $0.user == nil && $0.password == nil }
     }
@@ -70,3 +71,19 @@ struct GoaliathComposerGiftInput: Encodable, Equatable {
     let tokenCount: Int
     let message: String
 }
+
+struct GoaliathDayContextItem: Decodable, Identifiable {
+    let dto: LiveScheduleDTO
+    let sourceId: String?
+    let managedBooking: Bool
+    var id: String { dto.id }
+    var activity: GoaliathScheduleActivity { dto.activity }
+    private enum CodingKeys: String, CodingKey { case sourceId, managedBooking }
+    init(from decoder: Decoder) throws {
+        dto = try LiveScheduleDTO(from: decoder)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sourceId = try c.decodeIfPresent(String.self, forKey: .sourceId)
+        managedBooking = try c.decodeIfPresent(Bool.self, forKey: .managedBooking) ?? false
+    }
+}
+struct GoaliathDayContextEnvelope: Decodable { let activities: [GoaliathDayContextItem] }

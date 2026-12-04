@@ -328,6 +328,29 @@ final class GoaliathLiveStore: ObservableObject {
         if !schedule.contains(where: { $0.id == item.id }) { schedule.append(item) }
         reconcileComposer(session.epoch)
     }
+    func dayPlanContext(day: Date, expectedViewer: String) async throws -> [GoaliathDayContextItem] {
+        let session = try await composerSession()
+        guard expectedViewer == session.viewer, let interval = Calendar.current.dateInterval(of: .day, for: day) else { throw CancellationError() }
+        let formatter = ISO8601DateFormatter()
+        let path = composerPath("v1/day-plan", query: [.init(name: "from", value: formatter.string(from: interval.start)), .init(name: "to", value: formatter.string(from: interval.end))])
+        let result: GoaliathDayContextEnvelope = try await session.api.request(path)
+        try checkComposerSession(session.epoch, session.viewer)
+        return result.activities
+    }
+    func confirmDayPlan(_ batch: GoaliathDayPlanBatch, expectedViewer: String) async throws -> [GoaliathScheduleActivity] {
+        let session = try await composerSession()
+        guard expectedViewer == session.viewer else { throw CancellationError() }
+        let result: LiveActivitiesEnvelope = try await session.api.request("v1/day-plan/confirm", method: "POST", body: batch)
+        try checkComposerSession(session.epoch, session.viewer)
+        let activities = result.activities.map(\.activity)
+        for item in activities where item.status.isShownOnDailySchedule {
+            if let index = schedule.firstIndex(where: { $0.id == item.id }) { schedule[index] = item }
+            else { schedule.append(item) }
+        }
+        reconcileComposer(session.epoch)
+        return activities
+    }
+
     /// Fetch the selected civil day, not the limited bootstrap schedule snapshot.
     func designDayActivities(day: Date, expectedViewer: String) async throws -> [GoaliathScheduleActivity] {
         let session = try await composerSession()
