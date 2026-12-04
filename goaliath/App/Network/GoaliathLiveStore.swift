@@ -380,8 +380,8 @@ final class GoaliathLiveStore: ObservableObject {
         try await synchronize()
     }
 
-    /// Persist the onboarding decision on the authenticated application profile.
-    func completeProfilePictureOnboarding(_ selection: ProfilePictureSelection) async throws {
+    /// Persist the required signup fields together using the authenticated session.
+    func completeSignupProfile(_ selection: GoaliathSignupPicture, city: GoaliathSignupCity) async throws {
         try requireLiveData()
         guard let userID = profile?.userId,
               let token = try await api.bearerToken(), !token.isEmpty else {
@@ -389,7 +389,8 @@ final class GoaliathLiveStore: ObservableObject {
         }
         // Use the same session for upload and save, even if the Keychain changes.
         let sessionAPI = GoaliathAPIClient(baseURL: api.baseURL, bearerToken: { token })
-        var body: [String: String]
+        let epoch = generation
+        var body = city.fields
         switch selection {
         case .photo(let data):
             let file = FileManager.default.temporaryDirectory
@@ -400,30 +401,35 @@ final class GoaliathLiveStore: ObservableObject {
             guard uploaded.kind == "image" else {
                 throw GoaliathAPIError(status: 415, message: "Choose an image for your profile.")
             }
-            body = ["profilePictureKind": "photo", "userImageURL": uploaded.url]
+            body["profilePictureKind"] = "photo"
+            body["userImageURL"] = uploaded.url
         case .avatar(let avatar):
-            body = ["profilePictureKind": "avatar", "avatarID": avatar.id]
-        case .initials:
-            body = ["profilePictureKind": "initials"]
+            body["profilePictureKind"] = "avatar"
+            body["avatarID"] = avatar.id
+        case .existing:
+            body["profilePictureKind"] = "existing"
         }
         try _Concurrency.Task<Never, Never>.checkCancellation()
-        guard profile?.userId == userID,
+        guard generation == epoch, profile?.userId == userID,
               try await api.bearerToken() == token else {
             throw GoaliathAPIError(status: 401, message: "Your session changed. Please try again.")
         }
         let result: LiveProfileEnvelope = try await sessionAPI.request(
-            "v1/profile/picture", method: "PATCH", body: body
+            "v1/profile/onboarding", method: "PATCH", body: body
         )
         try _Concurrency.Task<Never, Never>.checkCancellation()
-        guard result.profile.userId == userID,
+        guard generation == epoch, result.profile.userId == userID,
               profile?.userId == userID,
               try await api.bearerToken() == token else {
             throw GoaliathAPIError(status: 401, message: "Your session changed. Please try again.")
         }
-        guard result.profile.profilePictureOnboardingCompleted == true else {
+        guard result.profile.signupProfileComplete == true else {
             throw GoaliathAPIError(status: 0, message: "Profile setup was not confirmed by the server.")
         }
         profile = result.profile
+        // A bootstrap already in flight may contain the old profile. Force a fresh snapshot.
+        dirty = true
+        await refresh()
     }
 
     /// Routes an existing AddToTimelineSheet draft to the correct server API.

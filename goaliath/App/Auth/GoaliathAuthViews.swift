@@ -41,7 +41,7 @@ struct GoaliathSignInView: View {
                     Text(isSignUp ? "Join Goaliath" : "Welcome back")
                         .font(.title2.bold())
                         .foregroundStyle(GoaliathAuthPalette.ink)
-                    Text(isSignUp ? "Create an account to explore your network." : "Sign in to continue exploring your network.")
+                    Text(isSignUp ? "Create your account, then choose a profile picture and city to finish joining." : "Sign in to continue exploring your network.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }

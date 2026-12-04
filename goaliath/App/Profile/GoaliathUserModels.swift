@@ -29,6 +29,8 @@ struct UserProfile: Codable, Identifiable, Equatable {
     var avatarID: String? = nil
      var profilePictureKind: String? = nil
      var profilePictureOnboardingCompleted: Bool? = nil
+    var cityKey: String? = nil
+    var signupProfileComplete: Bool? = nil
 }
 
 // Server balance is authoritative. Do not derive spendable balance from

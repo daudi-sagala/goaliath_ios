@@ -2,6 +2,7 @@ import SwiftUI
 import Combine
 
 /// Home with readiness and activity pins, plus rotating discovery cards.
+@MainActor
 struct HomeView: View {
     var geometry: GeometryProxy
     var cardData: [CardData] = []
@@ -46,7 +47,13 @@ struct HomeView: View {
 
     private var schedule: [GoaliathScheduleActivity] {
         if let scheduleActivities { return scheduleActivities }
-        return localDrafts.compactMap(GoaliathScheduleActivity.init(localDraft:))
+        var activities: [GoaliathScheduleActivity] = []
+        for draft in localDrafts {
+            if let activity = GoaliathScheduleActivity(localDraft: draft) {
+                activities.append(activity)
+            }
+        }
+        return activities
     }
 
     private var pinnedActivity: GoaliathScheduleActivity? {
@@ -286,63 +293,76 @@ struct HomeView: View {
         }
     }
 
+    // Keep each view and modifier group independently type-checked.
     var body: some View {
+        presentedHome
+    }
+
+    private var cardContent: some View {
+        CardContentLayer(geometry: geometry, selectedCard: $selectedCard,
+            currentUserId: live.profile?.userId ?? "",
+            onCardUpdateAction: { action in
+                _Concurrency.Task { await handleCardUpdateAction(action) }
+            },
+                         onMessageAction: { action in
+                             _Concurrency.Task { @MainActor in
+                                 do { try await live.handleConversationAction(action) }
+                                 catch { live.errorMessage = error.localizedDescription }
+                             }
+                         },
+            onLoadPostReplies: { try await live.replies(postId: $0) },
+            onReplyToPost: { postId, parentReplyId, text in
+                try await live.postReply(text, postId: postId, parentReplyId: parentReplyId)
+            },
+            onLoadSuggestionResponses: { try await live.suggestionResponses(contentId: $0) },
+            onLoadMessages: { try await live.conversationEntries($0) },
+          
+            onRequestPostAction: { action in
+                _Concurrency.Task { await handleRequestAction(action) }
+            },
+            onTipPostAction: { action in
+                _Concurrency.Task { await handleTipAction(action) }
+            },
+            onCommentPostAction: { action in
+                _Concurrency.Task { await handleCommentAction(action) }
+            },
+            onSubmitForm: { response in try await live.submitQuestionnaire(response) },
+            onFinishGoalResolution: { finishGoalResolutionCard() },
+            onOpenSchedule: { showSchedule = true })
+    }
+
+    private var homeOverlay: some View {
+        HomeOverLay(
+            geometry: geometry,
+            showMenu: $showMenu,
+            showGoals: $showGoals,
+            cardData: visibleCards,
+            selectedCard: $selectedCard,
+            currentPage: (cardGroupIndex % groupCount) + 1,
+            pageCount: groupCount,
+            slideDirection: slideDirection,
+            onPrevious: { changeCardGroup(.previous) },
+            onNext: { changeCardGroup(.next) },
+            pinnedActivity: pinnedActivity,
+            readinessCard: readinessCards.first,
+            showSchedule: $showSchedule,
+            now: now,
+            onPinnedTap: { openedPinnedActivity = $0 },
+            onDiscoverySelect: { card in
+                // Only an explicit user tap acknowledges an unread response.
+                // Automatic initial selection or feed refresh must not consume it.
+                hasSelectedCard = true
+                markOpenedResponseIfNeeded(card)
+            }
+        )
+    }
+
+    private var homeLayout: some View {
         ZStack(alignment: .leading) {
             ZStack {
                 background.ignoresSafeArea()
-                CardContentLayer(geometry: geometry, selectedCard: $selectedCard,
-                    currentUserId: live.profile?.userId ?? "",
-                    onCardUpdateAction: { action in
-                        _Concurrency.Task { await handleCardUpdateAction(action) }
-                    },
-                                 onMessageAction: { action in
-                                     _Concurrency.Task { @MainActor in
-                                         do { try await live.handleConversationAction(action) }
-                                         catch { live.errorMessage = error.localizedDescription }
-                                     }
-                                 },
-                    onLoadPostReplies: { try await live.replies(postId: $0) },
-                    onReplyToPost: { postId, parentReplyId, text in
-                        try await live.postReply(text, postId: postId, parentReplyId: parentReplyId)
-                    },
-                    onLoadSuggestionResponses: { try await live.suggestionResponses(contentId: $0) },
-                    onLoadMessages: { try await live.conversationEntries($0) },
-                  
-                    onRequestPostAction: { action in
-                        _Concurrency.Task { await handleRequestAction(action) }
-                    },
-                    onTipPostAction: { action in
-                        _Concurrency.Task { await handleTipAction(action) }
-                    },
-                    onCommentPostAction: { action in
-                        _Concurrency.Task { await handleCommentAction(action) }
-                    },
-                    onSubmitForm: { response in try await live.submitQuestionnaire(response) },
-                    onFinishGoalResolution: { finishGoalResolutionCard() },
-                    onOpenSchedule: { showSchedule = true })
-                HomeOverLay(
-                    geometry: geometry,
-                    showMenu: $showMenu,
-                    showGoals: $showGoals,
-                    cardData: visibleCards,
-                    selectedCard: $selectedCard,
-                    currentPage: (cardGroupIndex % groupCount) + 1,
-                    pageCount: groupCount,
-                    slideDirection: slideDirection,
-                    onPrevious: { changeCardGroup(.previous) },
-                    onNext: { changeCardGroup(.next) },
-                    pinnedActivity: pinnedActivity,
-                    readinessCard: readinessCards.first,
-                    showSchedule: $showSchedule,
-                    now: now,
-                    onPinnedTap: { openedPinnedActivity = $0 },
-                    onDiscoverySelect: { card in
-                        // Only an explicit user tap acknowledges an unread response.
-                        // Automatic initial selection or feed refresh must not consume it.
-                        hasSelectedCard = true
-                        markOpenedResponseIfNeeded(card)
-                    }
-                )
+                cardContent
+                homeOverlay
             }
             .disabled(showMenu)
             .blur(radius: showMenu ? 2 : 0)
@@ -378,6 +398,10 @@ struct HomeView: View {
                 .zIndex(1)
             }
         }
+    }
+
+    private var initialHome: some View {
+        homeLayout
         .onAppear {
             if live.isPreviewMode {
                 demoChats.configurePreview()
@@ -395,6 +419,10 @@ struct HomeView: View {
                 await live.refreshReadiness()
             }
         }
+    }
+
+    private var readinessObservedHome: some View {
+        initialHome
         .onChange(of: live.readiness?.card) { previous, prompt in
             if previous?.id != prompt?.id { cardGroupIndex = 0 }
             if let prompt {
@@ -423,6 +451,10 @@ struct HomeView: View {
         .onChange(of: showSchedule) { _, shown in
             if !shown { _Concurrency.Task { await live.refreshReadiness() } }
         }
+    }
+
+    private var scheduleObservedHome: some View {
+        readinessObservedHome
         .onReceive(live.$conversations) { items in
             if !live.isPreviewMode { demoChats.applySnapshot(items) }
         }
@@ -439,6 +471,10 @@ struct HomeView: View {
                 cardGroupIndex = index / discoverySlotCount
             }
         }
+    }
+
+    private var feedObservedHome: some View {
+        scheduleObservedHome
         .onReceive(live.$nudges) { fresh in
             if !hasSelectedCard, let urgentCard { selectedCard = urgentCard; return }
             if selectedCard.cardDataTypeId == GoaliathReadinessPrompt.cardType, readinessPinned { return }
@@ -481,6 +517,10 @@ struct HomeView: View {
                 cardGroupIndex = 0
             }
         }
+    }
+
+    private var timedHome: some View {
+        feedObservedHome
         .onChange(of: scenePhase) { phase in
             if phase == .active {
                 now = Date()
@@ -515,6 +555,10 @@ struct HomeView: View {
                 cardGroupIndex = 0; selectedCard = first
             } else { changeCardGroup(.next) }
         }
+    }
+
+    private var dialogHome: some View {
+        timedHome
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: showMenu)
         .confirmationDialog("Sign out of Goaliath?", isPresented: $showSignOutConfirmation, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) {
@@ -524,61 +568,119 @@ struct HomeView: View {
         } message: {
             Text("You'll return to the welcome screen.")
         }
-        .alert("Goaliath", isPresented: Binding(get:{ live.errorMessage != nil },set:{if !$0 {live.errorMessage=nil}})) {
-            Button("OK",role:.cancel){live.errorMessage=nil}
-        } message: { Text(live.errorMessage ?? "Something went wrong") }
-        .sheet(item: $openedPinnedActivity) { captured in
-            let current = schedule.first(where: { $0.id == captured.id }) ?? captured
-            GoaliathPinnedActivityDetailView(
-                activity: current,
-                onChangeStatus: { changeStatus($0, for: current) },
-                onOpenActivity: onOpenScheduleActivity,
-                canUpdateStatus: current.localDraftID != nil || onSetScheduleStatus != nil,
-                onEditActivity: (current.status == .completed || current.status == .skipped || current.status == .cancelled) ? nil : {
-                    title, details, startsAt, endsAt, location in
-                    if let localID = current.localDraftID {
-                        do {
-                            try GoaliathTimelineStore.updateScheduleDetails(id: localID, title: title,
-                                details: details, startsAt: startsAt, endsAt: endsAt, location: location)
-                            reloadLocalSchedule()
-                        } catch { scheduleError = error.localizedDescription }
-                    } else {
-                        _Concurrency.Task { @MainActor in
-                            do { try await live.editActivity(id: current.id, title: title, details: details,
-                                startsAt: startsAt, endsAt: endsAt, location: location)
-                                openedPinnedActivity = live.schedule.first(where: { $0.id == current.id })
-                            } catch { live.errorMessage = error.localizedDescription }
-                        }
-                    }
-                }
-            )
+    }
+
+    private var errorObservedHome: some View {
+        dialogHome
+        .alert("Goaliath", isPresented: liveErrorPresented) {
+            Button("OK", role: .cancel) { live.errorMessage = nil }
+        } message: {
+            Text(live.errorMessage ?? "Something went wrong")
         }
-        .alert("Schedule update", isPresented: Binding(
-            get: { scheduleError != nil },
-            set: { if !$0 { scheduleError = nil } }
-        )) {
+    }
+
+    private var activitySheetHome: some View {
+        errorObservedHome
+        .sheet(item: $openedPinnedActivity) { captured in
+            pinnedActivitySheet(captured)
+        }
+        .alert("Schedule update", isPresented: scheduleErrorPresented) {
             Button("OK", role: .cancel) { scheduleError = nil }
         } message: {
             Text(scheduleError ?? "Please try again.")
         }
+    }
+
+    private var presentedHome: some View {
+        activitySheetHome
         .fullScreenCover(item: $activeMenuDestination) { destination in
-            NavigationStack {
-                Group {
-                    switch destination {
-                    case .profile:
-                        if let profile=live.profile { UserProfileView(profile: profile) }
-                        else { ProgressView() }
-                    case .network: GoaliathMyNetworkView()
-                    case .chats: ChatView(store: demoChats)
-                    case .contributions: MyContributionsView(contributions: live.contributions)
-                    case .support: ContactSupportView(store: demoChats)
-                    }
+            menuDestinationView(destination)
+        }
+    }
+
+    private var liveErrorPresented: Binding<Bool> {
+        Binding(
+            get: { live.errorMessage != nil },
+            set: { presented in
+                if !presented { live.errorMessage = nil }
+            }
+        )
+    }
+
+    private var scheduleErrorPresented: Binding<Bool> {
+        Binding(
+            get: { scheduleError != nil },
+            set: { presented in
+                if !presented { scheduleError = nil }
+            }
+        )
+    }
+
+    private typealias PinnedActivityEdit = (String, String, Date, Date?, String) -> Void
+
+    private func pinnedActivitySheet(_ captured: GoaliathScheduleActivity) -> some View {
+        let current = schedule.first(where: { $0.id == captured.id }) ?? captured
+        let canUpdate = current.localDraftID != nil || onSetScheduleStatus != nil
+        let edit = pinnedActivityEditor(for: current)
+        return GoaliathPinnedActivityDetailView(
+            activity: current,
+            onChangeStatus: { status in changeStatus(status, for: current) },
+            onOpenActivity: onOpenScheduleActivity,
+            canUpdateStatus: canUpdate,
+            onEditActivity: edit
+        )
+    }
+
+    private func pinnedActivityEditor(for current: GoaliathScheduleActivity) -> PinnedActivityEdit? {
+        switch current.status {
+        case .completed, .skipped, .cancelled:
+            return nil
+        default:
+            return { title, details, startsAt, endsAt, location in
+                editPinnedActivity(current, title: title, details: details,
+                                   startsAt: startsAt, endsAt: endsAt, location: location)
+            }
+        }
+    }
+
+    private func editPinnedActivity(_ current: GoaliathScheduleActivity,
+                                    title: String, details: String,
+                                    startsAt: Date, endsAt: Date?, location: String) {
+        if let localID = current.localDraftID {
+            do {
+                try GoaliathTimelineStore.updateScheduleDetails(
+                    id: localID, title: title, details: details,
+                    startsAt: startsAt, endsAt: endsAt, location: location)
+                reloadLocalSchedule()
+            } catch { scheduleError = error.localizedDescription }
+        } else {
+            _Concurrency.Task { @MainActor in
+                do {
+                    try await live.editActivity(id: current.id, title: title, details: details,
+                                                startsAt: startsAt, endsAt: endsAt, location: location)
+                    openedPinnedActivity = live.schedule.first(where: { $0.id == current.id })
+                } catch { live.errorMessage = error.localizedDescription }
+            }
+        }
+    }
+
+    private func menuDestinationView(_ destination: GoaliathMenuDestination) -> some View {
+        NavigationStack {
+            Group {
+                switch destination {
+                case .profile:
+                    if let profile = live.profile { UserProfileView(profile: profile) }
+                    else { ProgressView() }
+                case .network: GoaliathMyNetworkView()
+                case .chats: ChatView(store: demoChats)
+                case .contributions: MyContributionsView(contributions: live.contributions)
+                case .support: ContactSupportView(store: demoChats)
                 }
-                .toolbar {
-                    ToolbarItem(placement: .navigationBarTrailing) {
-                        Button("Done") { activeMenuDestination = nil }
-                            .foregroundStyle(accent)
-                    }
+            }
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Done") { activeMenuDestination = nil }
+                        .foregroundStyle(accent)
                 }
             }
         }

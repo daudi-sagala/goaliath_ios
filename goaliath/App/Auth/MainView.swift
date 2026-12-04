@@ -3,6 +3,7 @@ import SwiftUI
 /// The only app-level navigation gate:
 /// restoring -> WelcomeView (signed out) -> profile onboarding -> HomeView.
 /// All protected API requests use the same Better Auth token as GoaliathAuthStore.
+@MainActor
 struct MainView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var auth = GoaliathAuthStore()
@@ -51,12 +52,9 @@ struct MainView: View {
     private func signedInContent(geometry: GeometryProxy) -> some View {
         if let profile = live.profile,
            live.isPreviewMode || profile.userId == auth.user?.id {
-            if !live.isPreviewMode && profile.profilePictureOnboardingCompleted != true {
-                ProfilePictureSetupView(
-                    firstName: profile.firstName,
-                    lastName: profile.lastName
-                ) { selection in
-                    try await live.completeProfilePictureOnboarding(selection)
+            if !live.isPreviewMode && profile.signupProfileComplete != true {
+                ProfilePictureSetupView(profile: profile) { selection, city in
+                    try await live.completeSignupProfile(selection, city: city)
                 }
                 .id(profile.userId)
             } else {
