@@ -5,6 +5,10 @@ import Combine
 /// Backend-authoritative data source. Nothing is synthesized from demo data.
 @MainActor
 final class GoaliathLiveStore: ObservableObject {
+    @Published private(set) var readiness: GoaliathReadinessEnvelope?
+    private var readinessGeneration = UUID()
+    private var readinessLoading = false
+    private var readinessWriting = false
     @Published private(set) var profile: UserProfile?
     @Published private(set) var cards: [CardData] = []
     @Published private(set) var nudges: [GoaliathOpportunityNudge] = []
@@ -41,6 +45,7 @@ final class GoaliathLiveStore: ObservableObject {
         loading = false
         profile=nil; cards=[]; nudges=[]; feedPolicyVersion=nil; schedule=[]; contributions=[]; conversations=[]
         clearDesignDayExamples()
+        readiness = nil; readinessGeneration = UUID(); readinessLoading = false; readinessWriting = false
         errorMessage=nil
         isPreviewMode = false
     }
@@ -52,6 +57,7 @@ final class GoaliathLiveStore: ObservableObject {
         stopRealtime()
         generation = UUID(); syncTask?.cancel(); syncTask = nil
         clearDesignDayExamples()
+        readiness = nil; readinessGeneration = UUID(); readinessLoading = false; readinessWriting = false
         isPreviewMode = true
         profile = GoaliathMenuDemoData.profile
         cards = CardSampleData.cards
@@ -328,6 +334,43 @@ final class GoaliathLiveStore: ObservableObject {
         if !schedule.contains(where: { $0.id == item.id }) { schedule.append(item) }
         reconcileComposer(session.epoch)
     }
+    /// Only the server chooses the next useful decision; no client-side prediction.
+    func refreshReadiness() async {
+        guard !isPreviewMode, profile != nil, !readinessLoading, !readinessWriting else { return }
+        let revision = readinessGeneration
+        readinessLoading = true
+        defer { if revision == readinessGeneration { readinessLoading = false } }
+        do {
+            let session = try await composerSession()
+            let path = composerPath("v1/activity-readiness", query: [.init(name: "timeZone", value: TimeZone.current.identifier)])
+            let response: GoaliathReadinessEnvelope = try await session.api.request(path)
+            try checkComposerSession(session.epoch, session.viewer)
+            guard revision == readinessGeneration, !(_Concurrency.Task.isCancelled) else { return }
+            if readiness != response { readiness = response }
+        } catch {
+            // Do not show an old, potentially inappropriate decision after a failed refresh.
+            if revision == readinessGeneration, !(_Concurrency.Task.isCancelled) { readiness = nil }
+        }
+    }
+    func sendReadinessAction(_ body: GoaliathReadinessAction) async throws {
+        guard !readinessWriting else { throw CancellationError() }
+        let session = try await composerSession()
+        readinessGeneration = UUID(); readinessLoading = false; readinessWriting = true
+        let revision = readinessGeneration
+        do {
+            let _: GoaliathReadinessActionResult = try await session.api.request("v1/activity-readiness/action", method: "POST", body: body)
+            try checkComposerSession(session.epoch, session.viewer)
+            guard revision == readinessGeneration else { throw CancellationError() }
+            readinessWriting = false
+            // Refresh independently: a failed read does not turn a successful write into a failure.
+            await refreshReadiness()
+            reconcileComposer(session.epoch)
+        } catch {
+            if revision == readinessGeneration { readinessWriting = false }
+            throw error
+        }
+    }
+
     func dayPlanContext(day: Date, expectedViewer: String) async throws -> [GoaliathDayContextItem] {
         let session = try await composerSession()
         guard expectedViewer == session.viewer, let interval = Calendar.current.dateInterval(of: .day, for: day) else { throw CancellationError() }

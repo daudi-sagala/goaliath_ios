@@ -32,8 +32,9 @@ struct HomeOverLay: View {
     @State private var openPlannerAfterSchedule: Date?
 
     private var cardsForBottomRow: [CardData] {
-        var fixed: [CardData] = plannerPinned ? [GoaliathDesignYourDayCard.card] : []
+        var fixed: [CardData] = []
         if let pinnedActivity { fixed.append(GoaliathPinnedCardAdapter.makeCard(from: pinnedActivity, at: now)) }
+        if plannerPinned, let prompt = live.readiness?.card { fixed.append(prompt.card) }
         let ids = Set(fixed.map(\.cardDataId))
         let others = cardData.filter { card in
             guard !ids.contains(card.cardDataId) else { return false }

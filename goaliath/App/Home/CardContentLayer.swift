@@ -5,6 +5,7 @@ import SwiftUI
 // All interactions in this file are LOCAL PREVIEW STATE; no server calls occur.
 
 struct CardContentLayer: View {
+    @EnvironmentObject private var live: GoaliathLiveStore
     var geometry: GeometryProxy
     @Binding var selectedCard: CardData
 
@@ -31,7 +32,7 @@ struct CardContentLayer: View {
 
     private let customCardTypes: Set<String> = [
         "post", "message", "gift", "userStatus", "suggestedMeal",
-        "workout", "task", "activity", "nudge", "goalResolution", "designYourDay"
+        "workout", "task", "activity", "nudge", "goalResolution", "designYourDay", GoaliathReadinessPrompt.cardType
     ]
 
     var body: some View {
@@ -100,6 +101,10 @@ struct CardContentLayer: View {
         case "nudge":
             if let nudge = selectedCard.cardDataType.nudge {
                 GoaliathOpportunityNudgeView(nudge: nudge)
+            } else { MissingCardPayload() }
+        case GoaliathReadinessPrompt.cardType:
+            if let envelope = live.readiness, let prompt = envelope.card {
+                GoaliathActivityReadinessCardView(prompt: prompt, nextConfirmed: envelope.nextConfirmed, onOpenSchedule: { onOpenDesignDay?(Date(), true) }).id(prompt.id)
             } else { MissingCardPayload() }
         case "designYourDay":
             GoaliathDesignYourDayCardView(day: designDayDate, onOpen: { onOpenDesignDay?($0, $1) }).id(designDayRevision)

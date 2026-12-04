@@ -179,6 +179,9 @@ struct BottomTileItemView: View {
 
         switch card.cardDataTypeId {
 
+        case GoaliathReadinessPrompt.cardType:
+            return .cardImage(card.imageUrl, "sparkles")
+
         case "designYourDay":
             return .icon("calendar.badge.clock", accent)
 

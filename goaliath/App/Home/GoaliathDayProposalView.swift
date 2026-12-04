@@ -358,7 +358,7 @@ struct GoaliathDesignYourDayView: View {
             loaded = true; persist()
         } catch {
             guard !_Concurrency.Task.isCancelled && selectedDay == day else { return }
-            loaded = false; error = "Couldn't load your schedule. \(error.localizedDescription)"
+            loaded = false; self.error = "Couldn't load your schedule. \(error.localizedDescription)"
         }
     }
     private func generate(_ next: GoaliathDayStyle, excluding: Set<String> = []) -> [GoaliathDayProposal] {
@@ -417,7 +417,7 @@ struct GoaliathDesignYourDayView: View {
                 let extra = GoaliathDayRecommendationEngine.reuse(routines,day:day,now:Date(),occupied:occupiedNow,catalog:catalog)
                 proposals = Array(extra.prefix(30))
                 notice = "Copied \(extra.count) available activities from the previous day. Conflicts and Spotter bookings were skipped."; persist()
-            } catch { error = "Couldn't copy the previous day. \(error.localizedDescription)" }
+            } catch { self.error = "Couldn't copy the previous day. \(error.localizedDescription)" }
         }
     }
     private func routineEntry(_ row: GoaliathDayContextItem,on date: Date) -> GoaliathDayRoutineEntry? {
@@ -470,9 +470,9 @@ struct GoaliathDesignYourDayView: View {
                     let ids = Set(fresh.map{ $0.id.lowercased() })
                     proposals = batch.items.filter { !ids.contains($0.id.uuidString.lowercased()) }
                     context = fresh; pending = nil; persist(); error = e.localizedDescription
-                } catch { error = "Couldn't verify the result. Retry confirmation before changing your plan." }
+                } catch { self.error = "Couldn't verify the result. Retry confirmation before changing your plan." }
             } catch {
-                error = "Couldn't confirm the result. Retry safely using the same plan. \(error.localizedDescription)"
+                self.error = "Couldn't confirm the result. Retry safely using the same plan. \(error.localizedDescription)"
             }
         }
     }
